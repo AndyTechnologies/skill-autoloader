@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.bun-install-cache/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Local config / agent profile
+*.local.json
+.env
+.env.local
+
+# Logs
+*.log
+npm-debug.log*
+bun-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Gentle Shell artifact (pre-existing, not part of this project)
+.atl/
+
+# Coverage
+coverage/
+.nyc_output/
