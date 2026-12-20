@@ -70,12 +70,36 @@ function allowedSkillRoots(cwd: string): string[] {
 }
 
 /**
- * True when `child` lives beneath (or is exactly) one of the allowed roots.
- * Symlink targets are validated through `canonical` (realpath) before this
- * check runs, so a symlink can never point outside the allowlist (S5d/f).
+ * Resolve every allowed skill root to its canonical (realpath) form once per
+ * `discover()` call. Roots that cannot be resolved (missing, permission)
+ * fall back to their unresolved form. Resolving roots makes the allowlist
+ * comparison symmetric with canonical skill paths: on macOS, `fs.realpath()`
+ * resolves `/var/folders` symlinks, so an unresolved root would no longer be
+ * a prefix of a canonical skill path beneath it (S5f).
  */
-function isWithinAllowedRoots(child: string, cwd: string): boolean {
-  return allowedSkillRoots(cwd).some(
+async function resolvedSkillRoots(cwd: string): Promise<string[]> {
+  const roots = allowedSkillRoots(cwd);
+  const resolved: string[] = [];
+  for (const root of roots) {
+    try {
+      resolved.push(await fs.realpath(root));
+    } catch {
+      resolved.push(root);
+    }
+  }
+  return resolved;
+}
+
+/**
+ * True when `child` lives beneath (or is exactly) one of the allowed roots.
+ * `roots` are the canonical (realpath-resolved) forms from
+ * `resolvedSkillRoots()`, so the comparison is symmetric with canonical
+ * skill paths (S5d/f). Symlink targets are validated through `canonical`
+ * before this check runs, so a symlink can never point outside the
+ * allowlist.
+ */
+function isWithinAllowedRoots(child: string, roots: readonly string[]): boolean {
+  return roots.some(
     (root) => child === root || child.startsWith(root + sep),
   );
 }
@@ -189,6 +213,10 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
     const seenIdentities = new Set<string>();
     const seenPaths = new Set<string>();
 
+    // Rule f: skill roots allowlist — resolved once per discover() call so
+    // canonical skill paths are compared against canonical roots.
+    const roots = await resolvedSkillRoots(this.cwd);
+
     for (const entry of entries) {
       // Rule d: absolute path required.
       if (!isAbsolute(entry.skillMdPath)) {
@@ -227,7 +255,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       }
 
       // Rule f: skill roots allowlist.
-      if (!isWithinAllowedRoots(canonical, this.cwd)) {
+      if (!isWithinAllowedRoots(canonical, roots)) {
         this.logger.warn(
           `registry entry "${entry.name}": path escapes allowed skill roots, skipping`,
         );
