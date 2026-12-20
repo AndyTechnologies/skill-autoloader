@@ -1,15 +1,284 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { realpathSync } from "node:fs";
+
+import type { LoggerPort } from "../application/ports/logger.port.ts";
+import type { Skill } from "../domain/entities/skill.ts";
+import { skillIdToString } from "../domain/value-objects/skill-id.ts";
+import type { PiInventorySkill } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
+import { PiSkillInventoryAdapter } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
+import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/registry.adapter.ts";
+import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
+import { FilesystemSkillContentReader } from "../adapters/outbound/filesystem/skill-content.adapter.ts";
+import { PiSystemPromptAdapter } from "../adapters/inbound/pi/system-prompt.adapter.ts";
+import { CommandHandler } from "../adapters/inbound/pi/command-handler.ts";
+import { DiscoverSkills } from "../application/use-cases/discover-skills.ts";
+import { ResolveSkills } from "../application/use-cases/resolve-skills.ts";
+import { LoadSkills } from "../application/use-cases/load-skills.ts";
+import { InitializeConfiguration } from "../application/use-cases/initialize-configuration.ts";
+import { GetDiagnostics } from "../application/use-cases/get-diagnostics.ts";
+
 /**
- * Container — explicit composition root (S11).
- *
- * Builds: Pi Extension Adapter -> Application Use Cases -> Domain Services ->
- * Ports -> Adapters. No DI container; constructor injection only.
+ * ConsoleLogger — minimal `LoggerPort` backed by console (no Pi dependency).
  */
-export class Container {
-  constructor() {
-    // Dependencies are wired here once the Pi ExtensionAPI is available.
+class ConsoleLogger implements LoggerPort {
+  debug(message: string, ...args: unknown[]): void {
+    console.debug(`[skill-autoloader] ${message}`, ...args);
   }
 
+  info(message: string, ...args: unknown[]): void {
+    console.info(`[skill-autoloader] ${message}`, ...args);
+  }
+
+  warn(message: string, ...args: unknown[]): void {
+    console.warn(`[skill-autoloader] ${message}`, ...args);
+  }
+
+  error(message: string, ...args: unknown[]): void {
+    console.error(`[skill-autoloader] ${message}`, ...args);
+  }
+}
+
+/**
+ * CompositeSkillCatalog — merges the Pi inventory (authoritative) with the
+ * Gentle Shell registry (complementary). Pi entries win on identity
+ * collisions; registry entries sharing a canonical path with an already-known
+ * skill are dropped (deduplicate by identity + canonical path, S5a/b).
+ */
+class CompositeSkillCatalog {
+  constructor(
+    private readonly pi: PiSkillInventoryAdapter,
+    private readonly registry: GentleShellRegistryAdapter,
+    private readonly logger: LoggerPort,
+  ) {}
+
+  async discover(): Promise<readonly Skill[]> {
+    const piSkills = await this.pi.discover();
+    const registrySkills = await this.registry.discover();
+
+    const byIdentity = new Map<string, Skill>();
+    const seenPaths = new Set<string>();
+
+    const add = (skill: Skill): void => {
+      const identityKey = skillIdToString(skill.identity);
+      if (byIdentity.has(identityKey)) {
+        return; // Pi inventory has priority on identity collisions.
+      }
+      const canonical = canonicalPath(skill.skillMdPath);
+      if (canonical !== null && seenPaths.has(canonical)) {
+        return; // Duplicate canonical path.
+      }
+      byIdentity.set(identityKey, skill);
+      if (canonical !== null) {
+        seenPaths.add(canonical);
+      }
+    };
+
+    for (const skill of piSkills) add(skill);
+    for (const skill of registrySkills) add(skill);
+
+    const result = [...byIdentity.values()];
+    this.logger.debug(
+      `composite catalog: ${result.length} skill(s) (${piSkills.length} pi, ${registrySkills.length} registry)`,
+    );
+    return result;
+  }
+}
+
+function canonicalPath(skillMdPath: string): string | null {
+  try {
+    return realpathSync(skillMdPath);
+  } catch {
+    return null;
+  }
+}
+
+interface NotifyOptions {
+  readonly message: string;
+  readonly kind?: "info" | "warn" | "error";
+}
+
+function notify(ctx: unknown, options: NotifyOptions): void {
+  const ui = ctx as unknown as {
+    readonly ui?: {
+      readonly notify?: (options: {
+        readonly message: string;
+        readonly kind?: string;
+      }) => unknown;
+    };
+  };
+  ui.ui?.notify?.({ message: options.message, kind: options.kind });
+}
+
+/**
+ * Container — explicit composition root (S11/S14).
+ *
+ * Builds: Pi Extension Adapter -> Application Use Cases -> Domain Services ->
+ * Ports -> Adapters. Constructor injection only; no DI container.
+ *
+ * Registers `session_start`, `before_agent_start` and `/skill-autoloader`.
+ * `session_shutdown` is intentionally not registered: this composition holds
+ * no watchers, servers, processes or timers, so there are no resources to
+ * close.
+ */
+export class Container {
+  constructor(private readonly pi: ExtensionAPI) {}
+
   build(): void {
-    // Composition happens in the PiExtensionAdapter after ExtensionAPI is resolved.
+    const logger = new ConsoleLogger();
+    const configRepository = new FilesystemConfigRepository();
+    const piInventory = new PiSkillInventoryAdapter(logger);
+    const projectTrust = { trusted: false };
+    const registry = new GentleShellRegistryAdapter(
+      logger,
+      () => projectTrust.trusted,
+    );
+    const catalog = new CompositeSkillCatalog(piInventory, registry, logger);
+    const contentReader = new FilesystemSkillContentReader();
+    const injector = new PiSystemPromptAdapter(logger);
+
+    const discoverSkills = new DiscoverSkills(catalog, logger);
+    const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
+    const loadSkills = new LoadSkills(catalog, contentReader, injector, logger);
+    const initializeConfiguration = new InitializeConfiguration(
+      configRepository,
+      logger,
+    );
+    const getDiagnostics = new GetDiagnostics(configRepository, logger);
+    const commandHandler = new CommandHandler();
+
+    this.pi.on(
+      "session_start",
+      async (_event: unknown, ctx: unknown): Promise<void> => {
+        const c = ctx as
+          { readonly isProjectTrusted?: () => boolean } | undefined;
+        projectTrust.trusted =
+          typeof c?.isProjectTrusted === "function"
+            ? c.isProjectTrusted()
+            : false;
+        logger.debug("session_start: project trust =", projectTrust.trusted);
+        await initializeConfiguration.execute();
+      },
+    );
+
+    this.pi.on(
+      "before_agent_start",
+      async (event: unknown, _ctx: unknown): Promise<void> => {
+        const e = event as unknown as {
+          readonly systemPromptOptions?: {
+            readonly skills?: unknown[];
+            readonly sections?: unknown;
+          } | null;
+        };
+        const piSkills = Array.isArray(e?.systemPromptOptions?.skills)
+          ? (e.systemPromptOptions.skills as PiInventorySkill[])
+          : [];
+        piInventory.setPiSkills(piSkills);
+
+        const resolved = await resolveSkills.execute();
+        const selected = resolved
+          .filter((resolution) => resolution.policy !== "disabled")
+          .map((resolution) => resolution.skill);
+        const loaded = await loadSkills.execute(selected, (skill) => {
+          const resolution = resolved.find(
+            (r) =>
+              skillIdToString(r.skill.identity) ===
+              skillIdToString(skill.identity),
+          );
+          return resolution?.reason ?? `activated via ${skill.policy} policy`;
+        });
+
+        const sections = e?.systemPromptOptions?.sections as
+          Record<string, string> | undefined;
+        if (sections === undefined) {
+          logger.warn(
+            "before_agent_start: no system prompt options; skills not injected",
+          );
+          return;
+        }
+        injector.bindSections(sections);
+        await injector.inject(loaded); // inject([]) removes only the skill_autoloader section
+      },
+    );
+
+    // session_shutdown: no closable resources in this composition
+    // (no watchers, servers, processes, timers) — not registered (S11).
+
+    this.pi.registerCommand(
+      "skill-autoloader",
+      async (rawArgs: unknown, ctx: unknown): Promise<void> => {
+        const args = String(rawArgs ?? "")
+          .split(/\s+/)
+          .filter((arg) => arg.length > 0);
+        const parsed = commandHandler.parse(args);
+        if (parsed === null) {
+          notify(ctx, {
+            message:
+              "Unknown /skill-autoloader subcommand. Available: setup, list, status, reset, diagnostics",
+            kind: "error",
+          });
+          return;
+        }
+
+        switch (parsed.command) {
+          case "setup": {
+            await initializeConfiguration.execute();
+            notify(ctx, {
+              message: "skill-autoloader configuration initialized",
+              kind: "info",
+            });
+            break;
+          }
+          case "list": {
+            const skills = await discoverSkills.execute();
+            logger.info(
+              `skill-autoloader: ${skills.length} skill(s) discovered`,
+            );
+            notify(ctx, {
+              message: `skill-autoloader: ${skills.length} skill(s) discovered`,
+              kind: "info",
+            });
+            break;
+          }
+          case "status": {
+            const resolved = await resolveSkills.execute();
+            const counts: Record<string, number> = {};
+            for (const resolution of resolved) {
+              counts[resolution.policy] = (counts[resolution.policy] ?? 0) + 1;
+            }
+            logger.info(`skill-autoloader status: ${JSON.stringify(counts)}`);
+            notify(ctx, {
+              message: `skill-autoloader: ${resolved.length} skill(s) resolved (${Object.entries(
+                counts,
+              )
+                .map(([policy, count]) => `${policy}:${count}`)
+                .join(", ")})`,
+              kind: "info",
+            });
+            break;
+          }
+          case "reset": {
+            await configRepository.reset();
+            notify(ctx, {
+              message: "skill-autoloader configuration reset",
+              kind: "info",
+            });
+            break;
+          }
+          case "diagnostics": {
+            const diagnostics = await getDiagnostics.execute();
+            logger.info(
+              `skill-autoloader diagnostics: ${JSON.stringify(diagnostics)}`,
+            );
+            notify(ctx, {
+              message: `skill-autoloader: schema ${diagnostics.schemaVersion}, default policy ${diagnostics.defaultPolicy}, ${diagnostics.configuredSkills} configured skill(s)`,
+              kind: "info",
+            });
+            break;
+          }
+        }
+      },
+    );
+
+    logger.debug("skill-autoloader container wired");
   }
 }

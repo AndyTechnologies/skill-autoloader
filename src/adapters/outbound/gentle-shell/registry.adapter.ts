@@ -1,16 +1,279 @@
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillCatalogPort } from "../../../application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
+import { DEFAULT_ACTIVATION_POLICY } from "../../../domain/value-objects/activation-policy.ts";
+import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
+import { type DiscoveredSkill } from "../pi/skill-inventory.adapter.ts";
+import { promises as fs, type Stats } from "node:fs";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+
+const REGISTRY_FILE = ".atl/skill-registry.md";
+
+/**
+ * Project skill roots relative to the current working directory (S5f).
+ * A registry entry is loadable only when it lives beneath one of these roots
+ * or beneath a user root from `userSkillDirs()`.
+ */
+export const PROJECT_SKILL_ROOTS: readonly string[] = [
+  "skills",
+  ".opencode/skills",
+  ".claude/skills",
+  ".gemini/skills",
+  ".trae/skills",
+  ".cursor/skills",
+  ".github/skills",
+  ".codex/skills",
+  ".qwen/skills",
+  ".kiro/skills",
+  ".openclaw/skills",
+  ".pi/skills",
+  ".agent/skills",
+  ".agents/skills",
+  ".atl/skills",
+  ".hermes/skills",
+];
+
+interface RegistryEntry {
+  readonly name: string;
+  readonly description: string;
+  readonly scope: string;
+  readonly skillMdPath: string;
+}
+
+/**
+ * User skill roots (S5f). Treated as an allowlist: only skills beneath these
+ * directories (plus the project roots) may be loaded from the registry.
+ */
+export function userSkillDirs(): string[] {
+  const home = homedir();
+  return [
+    joinUserRoot(home, ".agents", "skills"),
+    joinUserRoot(home, ".config", "opencode", "skills"),
+    joinUserRoot(home, ".claude", "skills"),
+  ];
+}
+
+function joinUserRoot(home: string, ...parts: string[]): string {
+  return resolve(home, ...parts);
+}
+
+/**
+ * All roots a registry skill may live under: project roots (relative to
+ * `cwd`) plus user roots (S5f).
+ */
+function allowedSkillRoots(cwd: string): string[] {
+  return [
+    ...PROJECT_SKILL_ROOTS.map((root) => resolve(cwd, root)),
+    ...userSkillDirs(),
+  ];
+}
+
+/**
+ * True when `child` lives beneath (or is exactly) one of the allowed roots.
+ * Symlink targets are validated through `canonical` (realpath) before this
+ * check runs, so a symlink can never point outside the allowlist (S5d/f).
+ */
+function isWithinAllowedRoots(child: string, cwd: string): boolean {
+  return allowedSkillRoots(cwd).some(
+    (root) => child === root || child.startsWith(root + sep),
+  );
+}
+
+const SEPARATOR_CELL = /^:?-+:?$/;
+const HEADER_NAME = "skill";
+
+function stripWrappingBackticks(value: string): string {
+  return value.length > 1 && value.startsWith("`") && value.endsWith("`")
+    ? value.slice(1, -1)
+    : value;
+}
+
+/**
+ * Parse the `.atl/skill-registry.md` table:
+ * `| Skill | Trigger / description | Scope | Path |`
+ *
+ * Only reads the registry file; never writes or generates it (S5g/h).
+ */
+function parseRegistryTable(markdown: string): RegistryEntry[] {
+  const entries: RegistryEntry[] = [];
+  for (const line of markdown.split(/\r?\n/)) {
+    if (!line.startsWith("|")) {
+      continue;
+    }
+    const cells = line.split("|").map((cell) => cell.trim());
+    if (cells.length > 0 && cells[0] === "") {
+      cells.shift();
+    }
+    if (cells.length > 0 && cells[cells.length - 1] === "") {
+      cells.pop();
+    }
+    if (cells.length < 4) {
+      continue;
+    }
+    const [name, description, scope, skillMdPath] = cells;
+    if (!name || !scope || !skillMdPath) {
+      continue;
+    }
+    if (SEPARATOR_CELL.test(name)) {
+      continue;
+    }
+    if (name.toLowerCase() === HEADER_NAME) {
+      continue;
+    }
+    entries.push({
+      name: stripWrappingBackticks(name),
+      description: stripWrappingBackticks(description ?? ""),
+      scope: scope.toLowerCase(),
+      skillMdPath: stripWrappingBackticks(skillMdPath),
+    });
+  }
+  return entries;
+}
 
 /**
  * GentleShellRegistryAdapter — parses `.atl/skill-registry.md` to discover
- * skills complementary to the Pi inventory (never a replacement).
+ * skills complementary to the Pi inventory (never a replacement, S5a).
+ *
+ * Rules (S5):
+ *   a. Pi inventory has priority (enforced by the composite catalog).
+ *   b. Deduplicate by identity and canonical path.
+ *   c. Project-scoped skills only when `isProjectTrusted()`.
+ *   d. Absolute paths, regular files, symlink targets validated.
+ *   e. No arbitrary file/secret reading — only the registry file is read.
+ *   f. Skill roots allowlist: project roots + `userSkillDirs()` user roots.
+ *   g. The registry file is never written or modified.
+ *   h. Missing registry → continue with Pi inventory only (no blocking).
  */
 export class GentleShellRegistryAdapter implements SkillCatalogPort {
-  constructor(private readonly logger: LoggerPort) {}
+  private readonly registryPath: string;
+
+  constructor(
+    private readonly logger: LoggerPort,
+    private readonly isProjectTrusted: () => boolean,
+    private readonly cwd: string = process.cwd(),
+  ) {
+    this.registryPath = resolve(cwd, REGISTRY_FILE);
+  }
 
   async discover(): Promise<readonly Skill[]> {
-    this.logger.debug("discovering skills from gentle-shell registry");
-    return [];
+    let raw: string;
+    try {
+      raw = await fs.readFile(this.registryPath, "utf8");
+    } catch (err) {
+      const code =
+        err instanceof Object &&
+        err !== null &&
+        typeof err === "object" &&
+        "code" in err
+          ? (err as { readonly code?: string }).code
+          : undefined;
+      if (code === "ENOENT") {
+        this.logger.debug(
+          "gentle-shell registry missing; continuing with pi inventory only",
+        );
+        return [];
+      }
+      this.logger.warn(
+        `gentle-shell registry unreadable: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return [];
+    }
+
+    const entries = parseRegistryTable(raw);
+    this.logger.debug(
+      `parsed ${entries.length} registry entries from ${this.registryPath}`,
+    );
+
+    const skills: DiscoveredSkill[] = [];
+    const seenIdentities = new Set<string>();
+    const seenPaths = new Set<string>();
+
+    for (const entry of entries) {
+      // Rule d: absolute path required.
+      if (!isAbsolute(entry.skillMdPath)) {
+        this.logger.warn(
+          `registry entry "${entry.name}": path is not absolute, skipping`,
+        );
+        continue;
+      }
+
+      // Rule d: must be a regular file (stat follows symlinks).
+      let stat: Stats;
+      try {
+        stat = await fs.stat(entry.skillMdPath);
+      } catch {
+        this.logger.warn(
+          `registry entry "${entry.name}": skill file not found, skipping`,
+        );
+        continue;
+      }
+      if (!stat.isFile()) {
+        this.logger.warn(
+          `registry entry "${entry.name}": path is not a regular file, skipping`,
+        );
+        continue;
+      }
+
+      // Rule d: resolve symlink targets and validate the real target.
+      let canonical: string;
+      try {
+        canonical = await fs.realpath(entry.skillMdPath);
+      } catch {
+        this.logger.warn(
+          `registry entry "${entry.name}": cannot resolve symlink target, skipping`,
+        );
+        continue;
+      }
+
+      // Rule f: skill roots allowlist.
+      if (!isWithinAllowedRoots(canonical, this.cwd)) {
+        this.logger.warn(
+          `registry entry "${entry.name}": path escapes allowed skill roots, skipping`,
+        );
+        continue;
+      }
+
+      // Rule c: project-scoped skills only in a trusted project.
+      if (entry.scope === "project" && !this.isProjectTrusted()) {
+        this.logger.warn(
+          `registry entry "${entry.name}": project-scoped skill in untrusted project, skipping`,
+        );
+        continue;
+      }
+
+      // Rule b: deduplicate by identity and canonical path.
+      const identity = {
+        name: entry.name,
+        scope: entry.scope,
+        source: "gentle-shell",
+      };
+      const identityKey = skillIdToString(identity);
+      if (seenIdentities.has(identityKey) || seenPaths.has(canonical)) {
+        continue;
+      }
+      seenIdentities.add(identityKey);
+      seenPaths.add(canonical);
+
+      skills.push({
+        identity,
+        name: entry.name,
+        description: entry.description,
+        origin: "gentle-shell",
+        baseDir: dirname(canonical),
+        skillMdPath: canonical,
+        policy: DEFAULT_ACTIVATION_POLICY,
+        matchRule: undefined,
+        disableModelInvocation: false,
+        sourceScope: entry.scope,
+        sourceOrigin: "top-level",
+        source: "gentle-shell",
+      });
+    }
+
+    this.logger.debug(
+      `discovered ${skills.length} skills from gentle-shell registry`,
+    );
+    return skills;
   }
 }
