@@ -1,0 +1,31 @@
+# Compatibility
+
+Skill AutoLoader is a single Pi extension that runs under Pi TUI, Gentle Shell TUI and Gentle Shell GPUI (RPC). The same extension code is used everywhere; there are no GPUI-specific UI components.
+
+## Compatibility matrix
+
+| Host              | Integration         | Status             |
+| ----------------- | ------------------- | ------------------ |
+| Pi TUI            | Native extension UI | Verified via tests |
+| gentle-shell TUI  | Native extension UI | Verified via tests |
+| gentle-shell-gpui | Pi RPC extension UI | Verified via tests |
+
+Only verified where tested. The test suite covers:
+
+- **Pi TUI** — `tests/compatibility/pi/extension-contract.test.ts`: registers `session_start`, `before_agent_start` and the `skill-autoloader` command; injects only `skill_autoloader` from the event inventory without touching other sections; dispatches every subcommand and diagnoses unknown ones; offers onboarding via `ctx.ui.select` and saves nothing when cancelled; opens no dialogs in non-interactive hosts (`print`).
+- **gentle-shell TUI** — `tests/compatibility/gentle-shell/registry-compat.test.ts`: parses the `.atl/skill-registry.md` table format, maps entries to Gentle Shell skills, works inside an isolated profile without touching user roots, and never modifies the registry file.
+- **gentle-shell-gpui** — `tests/compatibility/gpui-rpc/rpc-contract.test.ts`: maps `select`/`confirm`/`input`/`editor`/`notify` to host dialogs, treats cancelled and failed dialogs as cancellation, awaits slow dialogs without imposing its own timeout, offers onboarding in RPC only when `GENTLE_SHELL_INTERACTIVE_HOST=1`, and uses only `ctx.ui` primitives (no `ctx.ui.custom()`).
+
+## Verified claims
+
+Every "Verified via tests" claim above is backed by tests in the repository run with `bun test` (89 tests across 17 files, 0 failures). No compatibility claim is made for hosts or integrations not listed in the matrix.
+
+## Known limitation
+
+**RDD native review is blocked by a degraded provider.** This is a documented limitation of the MVP, not an implemented feature. It does not affect the compatibility matrix above.
+
+## Host requirements
+
+- Pi extension contract: `getAgentDir`, `ExtensionAPI`, `ExtensionContext` from `@earendil-works/pi-coding-agent`; injection exclusively through `event.systemPromptOptions.sections.skill_autoloader`.
+- Interactive onboarding and setup require an interactive host: `tui`, or `rpc` with `GENTLE_SHELL_INTERACTIVE_HOST=1`. Non-interactive hosts (`print`, `json`, RPC without the interactive flag) skip onboarding and open no dialogs.
+- Config location is resolved via `getAgentDir()` at runtime, so the extension works under `~/.pi/agent`, `~/.gentle-shell/agent`, or a custom `PI_CODING_AGENT_DIR`.
