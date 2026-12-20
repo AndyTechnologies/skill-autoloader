@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   writeFile,
   readFile,
@@ -92,7 +92,7 @@ describe("gentle-shell registry compatibility", () => {
     const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
     const skills = await adapter.discover();
     expect(skills.length).toBe(SKILLS.length);
-    const skillsPrefix = join(iso, "skills") + "/";
+    const skillsPrefix = join(iso, "skills") + sep;
     for (const skill of skills) {
       expect(skill.baseDir.startsWith(skillsPrefix)).toBe(true);
     }
