@@ -115,6 +115,16 @@ function stripWrappingBackticks(value: string): string {
 }
 
 /**
+ * Convert forward separators to `path.sep` so stored `baseDir`/`skillMdPath`
+ * match `join()`-based expectations on every OS. Registry declarations may
+ * use forward slashes (the fixture does), which on Windows would diverge
+ * from the backslashes `join()` produces.
+ */
+function normalizePath(p: string): string {
+  return p.split("/").join(sep);
+}
+
+/**
  * Parse the `.atl/skill-registry.md` table:
  * `| Skill | Trigger / description | Scope | Path |`
  *
@@ -294,8 +304,8 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
         // registry declared and are stable across OSes (macOS resolves
         // /var/folders symlinks via fs.realpath). `canonical` is still used
         // above for allowlist validation and for path deduplication (rule b).
-        baseDir: dirname(entry.skillMdPath),
-        skillMdPath: entry.skillMdPath,
+        baseDir: normalizePath(dirname(entry.skillMdPath)),
+        skillMdPath: normalizePath(entry.skillMdPath),
         policy: DEFAULT_ACTIVATION_POLICY,
         matchRule: undefined,
         disableModelInvocation: false,

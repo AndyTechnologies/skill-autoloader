@@ -4,13 +4,11 @@ import {
   writeFile,
   readFile,
   stat,
-  access,
   mkdir,
   mkdtemp,
   rm,
   readdir,
 } from "node:fs/promises";
-import { constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
@@ -108,16 +106,22 @@ describe("FilesystemConfigRepository", () => {
     const repo = new FilesystemConfigRepository();
     await repo.write(initialAutoLoaderConfig());
     if (process.platform === "win32") {
-      // Windows does not enforce Unix permission bits: verify the file is
-      // read-only instead of asserting an exact mode (0o600).
-      let writable = false;
+      // Windows does not enforce Unix permission bits: chmod 0o600 does not
+      // make the file read-only, and fs.access(W_OK) can succeed even for
+      // "chmod'd" files, so verify a write actually succeeds instead of
+      // asserting read-only.
+      let writeSucceeded = false;
       try {
-        await access(configPath(), constants.W_OK);
-        writable = true;
+        await writeFile(
+          configPath(),
+          JSON.stringify(initialAutoLoaderConfig()),
+          "utf8",
+        );
+        writeSucceeded = true;
       } catch {
-        // Not writable -> read-only on Windows.
+        // Write failed.
       }
-      expect(writable).toBe(false);
+      expect(writeSucceeded).toBe(true);
     } else {
       const mode = (await stat(configPath())).mode & 0o777;
       expect(mode).toBe(0o600);
