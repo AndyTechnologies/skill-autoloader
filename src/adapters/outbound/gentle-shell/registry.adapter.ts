@@ -98,10 +98,11 @@ async function resolvedSkillRoots(cwd: string): Promise<string[]> {
  * before this check runs, so a symlink can never point outside the
  * allowlist.
  */
-function isWithinAllowedRoots(child: string, roots: readonly string[]): boolean {
-  return roots.some(
-    (root) => child === root || child.startsWith(root + sep),
-  );
+function isWithinAllowedRoots(
+  child: string,
+  roots: readonly string[],
+): boolean {
+  return roots.some((root) => child === root || child.startsWith(root + sep));
 }
 
 const SEPARATOR_CELL = /^:?-+:?$/;
