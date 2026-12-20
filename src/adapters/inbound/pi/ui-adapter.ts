@@ -1,55 +1,82 @@
 import type { InteractionPort } from "../../../application/ports/interaction.port.ts";
 
 /**
- * PiUiAdapter — wraps ctx.ui primitives into the InteractionPort.
+ * PiUiAdapter — wraps the concrete `ctx.ui` object into `InteractionPort`.
  *
  * Used by both Pi TUI and gentle-shell-gpui RPC; no host-specific UI code.
+ * Every primitive is invoked inside `try/catch`: on error the operation is
+ * treated as cancelled (`null` / `false`) and never propagates — the adapter
+ * never throws. `notify` is best-effort and also never throws.
+ *
+ * Only `ctx.ui.select/confirm/input/editor/notify` are used: no
+ * `ctx.ui.custom()`, no TUI-only components, no direct terminal input.
  */
 export class PiUiAdapter implements InteractionPort {
   constructor(
     private readonly ui: {
-      select?: (...args: unknown[]) => unknown;
-      confirm?: (...args: unknown[]) => unknown;
-      input?: (...args: unknown[]) => unknown;
-      editor?: (...args: unknown[]) => unknown;
-      notify?: (...args: unknown[]) => unknown;
+      readonly select?: (...args: unknown[]) => unknown;
+      readonly confirm?: (...args: unknown[]) => unknown;
+      readonly input?: (...args: unknown[]) => unknown;
+      readonly editor?: (...args: unknown[]) => unknown;
+      readonly notify?: (...args: unknown[]) => unknown;
     },
-  ) {
-    // Minimal constructor; the concrete ctx.ui is injected at bootstrap.
-  }
+  ) {}
 
-  select<T>(options: {
+  async select<T>(options: {
     readonly items: readonly { label: string; value: T }[];
     readonly prompt?: string;
   }): Promise<T | null> {
-    return Promise.resolve(null);
+    try {
+      const result = await this.ui.select?.(options);
+      return result === null || result === undefined ? null : (result as T);
+    } catch {
+      return null;
+    }
   }
 
-  confirm(options: {
+  async confirm(options: {
     readonly prompt: string;
     readonly defaultValue?: boolean;
   }): Promise<boolean> {
-    return Promise.resolve(false);
+    try {
+      return (await this.ui.confirm?.(options)) === true;
+    } catch {
+      return false;
+    }
   }
 
-  input(options: {
+  async input(options: {
     readonly prompt: string;
     readonly defaultValue?: string;
   }): Promise<string | null> {
-    return Promise.resolve(null);
+    try {
+      const result = await this.ui.input?.(options);
+      return result === null || result === undefined ? null : String(result);
+    } catch {
+      return null;
+    }
   }
 
-  editor(options: {
+  async editor(options: {
     readonly prompt: string;
     readonly defaultValue?: string;
   }): Promise<string | null> {
-    return Promise.resolve(null);
+    try {
+      const result = await this.ui.editor?.(options);
+      return result === null || result === undefined ? null : String(result);
+    } catch {
+      return null;
+    }
   }
 
   notify(options: {
     readonly message: string;
     readonly kind?: "info" | "warn" | "error";
   }): void {
-    // no-op stub
+    try {
+      this.ui.notify?.(options);
+    } catch {
+      // Notifications are best-effort: never throw.
+    }
   }
 }

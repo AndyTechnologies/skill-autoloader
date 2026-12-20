@@ -9,6 +9,13 @@ import type { SkillContent } from "../ports/skill-content.port.ts";
  */
 export interface PromptInjectorPort {
   /**
+   * Binds the mutable prompt sections of the current `before_agent_start`
+   * event. Called before each `inject`/`clear` pass (the port exposes no
+   * event parameter, so per-event state is handed in explicitly).
+   */
+  bindSections(sections: Record<string, string>): void;
+
+  /**
    * Inject the selected skills' instructions into the system prompt section.
    */
   inject(

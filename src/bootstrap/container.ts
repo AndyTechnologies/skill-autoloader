@@ -1,4 +1,7 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { realpathSync } from "node:fs";
 
 import type { LoggerPort } from "../application/ports/logger.port.ts";
@@ -10,12 +13,16 @@ import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/re
 import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
 import { FilesystemSkillContentReader } from "../adapters/outbound/filesystem/skill-content.adapter.ts";
 import { PiSystemPromptAdapter } from "../adapters/inbound/pi/system-prompt.adapter.ts";
+import { PiUiAdapter } from "../adapters/inbound/pi/ui-adapter.ts";
 import { CommandHandler } from "../adapters/inbound/pi/command-handler.ts";
+import { LifecycleHandler } from "../adapters/inbound/pi/lifecycle-handler.ts";
 import { DiscoverSkills } from "../application/use-cases/discover-skills.ts";
 import { ResolveSkills } from "../application/use-cases/resolve-skills.ts";
 import { LoadSkills } from "../application/use-cases/load-skills.ts";
+import { ManageSkillPolicy } from "../application/use-cases/manage-skill-policy.ts";
 import { InitializeConfiguration } from "../application/use-cases/initialize-configuration.ts";
 import { GetDiagnostics } from "../application/use-cases/get-diagnostics.ts";
+import { MatchEvaluator } from "../application/services/match-evaluator.ts";
 
 /**
  * ConsoleLogger — minimal `LoggerPort` backed by console (no Pi dependency).
@@ -39,10 +46,11 @@ class ConsoleLogger implements LoggerPort {
 }
 
 /**
- * CompositeSkillCatalog — merges the Pi inventory (authoritative) with the
- * Gentle Shell registry (complementary). Pi entries win on identity
- * collisions; registry entries sharing a canonical path with an already-known
- * skill are dropped (deduplicate by identity + canonical path, S5a/b).
+ * `CompositeSkillCatalog` lives here (composition concern) so the application
+ * layer stays free of concrete infrastructure (S3). Merges the Pi inventory
+ * (authoritative) with the Gentle Shell registry (complementary): Pi entries
+ * win on identity collisions; registry entries sharing a canonical path with
+ * an already-known skill are dropped (deduplicate by identity + path, S5).
  */
 class CompositeSkillCatalog {
   constructor(
@@ -92,23 +100,6 @@ function canonicalPath(skillMdPath: string): string | null {
   }
 }
 
-interface NotifyOptions {
-  readonly message: string;
-  readonly kind?: "info" | "warn" | "error";
-}
-
-function notify(ctx: unknown, options: NotifyOptions): void {
-  const ui = ctx as unknown as {
-    readonly ui?: {
-      readonly notify?: (options: {
-        readonly message: string;
-        readonly kind?: string;
-      }) => unknown;
-    };
-  };
-  ui.ui?.notify?.({ message: options.message, kind: options.kind });
-}
-
 /**
  * Container — explicit composition root (S11/S14).
  *
@@ -118,7 +109,7 @@ function notify(ctx: unknown, options: NotifyOptions): void {
  * Registers `session_start`, `before_agent_start` and `/skill-autoloader`.
  * `session_shutdown` is intentionally not registered: this composition holds
  * no watchers, servers, processes or timers, so there are no resources to
- * close.
+ * close. Loadable in plain Pi without gentle-shell.
  */
 export class Container {
   constructor(private readonly pi: ExtensionAPI) {}
@@ -126,8 +117,14 @@ export class Container {
   build(): void {
     const logger = new ConsoleLogger();
     const configRepository = new FilesystemConfigRepository();
-    const piInventory = new PiSkillInventoryAdapter(logger);
+    const interaction = new PiUiAdapter(this.pi.ui ?? {});
+    const matchEvaluator = new MatchEvaluator();
+
+    // Shared project-trust box: captured at `session_start` and read by the
+    // Gentle Shell registry adapter when discovering project-scoped skills.
     const projectTrust = { trusted: false };
+
+    const piInventory = new PiSkillInventoryAdapter(logger);
     const registry = new GentleShellRegistryAdapter(
       logger,
       () => projectTrust.trusted,
@@ -139,6 +136,7 @@ export class Container {
     const discoverSkills = new DiscoverSkills(catalog, logger);
     const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
     const loadSkills = new LoadSkills(catalog, contentReader, injector, logger);
+    const manageSkillPolicy = new ManageSkillPolicy(configRepository, logger);
     const initializeConfiguration = new InitializeConfiguration(
       configRepository,
       logger,
@@ -146,17 +144,24 @@ export class Container {
     const getDiagnostics = new GetDiagnostics(configRepository, logger);
     const commandHandler = new CommandHandler();
 
+    const lifecycle = new LifecycleHandler(
+      projectTrust,
+      initializeConfiguration,
+      discoverSkills,
+      resolveSkills,
+      loadSkills,
+      manageSkillPolicy,
+      injector,
+      matchEvaluator,
+      interaction,
+      configRepository,
+      logger,
+    );
+
     this.pi.on(
       "session_start",
       async (_event: unknown, ctx: unknown): Promise<void> => {
-        const c = ctx as
-          { readonly isProjectTrusted?: () => boolean } | undefined;
-        projectTrust.trusted =
-          typeof c?.isProjectTrusted === "function"
-            ? c.isProjectTrusted()
-            : false;
-        logger.debug("session_start: project trust =", projectTrust.trusted);
-        await initializeConfiguration.execute();
+        await lifecycle.handleSessionStart(ctx as unknown as ExtensionContext);
       },
     );
 
@@ -165,38 +170,18 @@ export class Container {
       async (event: unknown, _ctx: unknown): Promise<void> => {
         const e = event as unknown as {
           readonly systemPromptOptions?: {
-            readonly skills?: unknown[];
+            readonly skills?: readonly unknown[];
             readonly sections?: unknown;
           } | null;
         };
+        // Feed the current event's Pi inventory into the discovery adapter
+        // before the catalog is consulted (S4/S5: Pi inventory is authoritative).
         const piSkills = Array.isArray(e?.systemPromptOptions?.skills)
-          ? (e.systemPromptOptions.skills as PiInventorySkill[])
+          ? (e.systemPromptOptions.skills as readonly PiInventorySkill[])
           : [];
         piInventory.setPiSkills(piSkills);
 
-        const resolved = await resolveSkills.execute();
-        const selected = resolved
-          .filter((resolution) => resolution.policy !== "disabled")
-          .map((resolution) => resolution.skill);
-        const loaded = await loadSkills.execute(selected, (skill) => {
-          const resolution = resolved.find(
-            (r) =>
-              skillIdToString(r.skill.identity) ===
-              skillIdToString(skill.identity),
-          );
-          return resolution?.reason ?? `activated via ${skill.policy} policy`;
-        });
-
-        const sections = e?.systemPromptOptions?.sections as
-          Record<string, string> | undefined;
-        if (sections === undefined) {
-          logger.warn(
-            "before_agent_start: no system prompt options; skills not injected",
-          );
-          return;
-        }
-        injector.bindSections(sections);
-        await injector.inject(loaded); // inject([]) removes only the skill_autoloader section
+        await lifecycle.handleBeforeAgentStart(event);
       },
     );
 
@@ -221,11 +206,7 @@ export class Container {
 
         switch (parsed.command) {
           case "setup": {
-            await initializeConfiguration.execute();
-            notify(ctx, {
-              message: "skill-autoloader configuration initialized",
-              kind: "info",
-            });
+            await lifecycle.handleSetup(ctx as unknown as ExtensionContext);
             break;
           }
           case "list": {
@@ -281,4 +262,26 @@ export class Container {
 
     logger.debug("skill-autoloader container wired");
   }
+}
+
+/**
+ * Notify the user through the command handler's `ctx.ui`, best-effort.
+ */
+function notify(
+  ctx: unknown,
+  options: { readonly message: string; readonly kind?: string },
+): void {
+  const ui = (
+    ctx as
+      | {
+          readonly ui?: {
+            readonly notify?: (o: {
+              readonly message: string;
+              readonly kind?: string;
+            }) => unknown;
+          };
+        }
+      | undefined
+  )?.ui;
+  ui?.notify?.(options);
 }

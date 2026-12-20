@@ -8,7 +8,13 @@ import type { LoggerPort } from "../../../application/ports/logger.port.ts";
  * `event.systemPromptOptions.sections.skill_autoloader` only.
  */
 export class SystemPromptAdapter implements PromptInjectorPort {
+  private sections: Record<string, string> | null = null;
+
   constructor(private readonly logger: LoggerPort) {}
+
+  bindSections(_sections: Record<string, string>): void {
+    this.sections = _sections;
+  }
 
   async inject(
     skills: readonly {
