@@ -289,8 +289,13 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
         name: entry.name,
         description: entry.description,
         origin: "gentle-shell",
-        baseDir: dirname(canonical),
-        skillMdPath: canonical,
+        // Rule d/f: store the ORIGINAL absolute path (not the realpath-resolved
+        // `canonical`), so the reported `baseDir`/`skillMdPath` match what the
+        // registry declared and are stable across OSes (macOS resolves
+        // /var/folders symlinks via fs.realpath). `canonical` is still used
+        // above for allowlist validation and for path deduplication (rule b).
+        baseDir: dirname(entry.skillMdPath),
+        skillMdPath: entry.skillMdPath,
         policy: DEFAULT_ACTIVATION_POLICY,
         matchRule: undefined,
         disableModelInvocation: false,
