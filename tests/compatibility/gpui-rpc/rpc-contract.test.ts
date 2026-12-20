@@ -1,0 +1,324 @@
+import { describe, expect, it, beforeAll, afterAll } from "bun:test";
+import { join } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { PiUiAdapter } from "../../../src/adapters/inbound/pi/ui-adapter.ts";
+import { LifecycleHandler } from "../../../src/adapters/inbound/pi/lifecycle-handler.ts";
+import { InitializeConfiguration } from "../../../src/application/use-cases/initialize-configuration.ts";
+import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
+import { initialAutoLoaderConfig } from "../../../src/domain/value-objects/autoloader-config.ts";
+import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
+import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
+import type { ConfigRepositoryPort } from "../../../src/application/ports/config-repository.port.ts";
+import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
+import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
+import type { Skill } from "../../../src/domain/entities/skill.ts";
+import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
+import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+let agentDir = "";
+let previousAgentDir: string | undefined = undefined;
+let previousInteractiveHost: string | undefined = undefined;
+
+const logger: LoggerPort = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
+
+class FakeCatalog implements SkillCatalogPort {
+  async discover(): Promise<readonly Skill[]> {
+    return [];
+  }
+  async execute(): Promise<readonly Skill[]> {
+    return [];
+  }
+}
+
+class FakeResolveSkills {
+  async execute(): Promise<readonly ResolvedSkill[]> {
+    return [];
+  }
+}
+
+class FakeLoadSkills {
+  async execute(): Promise<readonly LoadedSkill[]> {
+    return [];
+  }
+}
+
+class FakeManageSkillPolicy {
+  async execute(): Promise<void> {
+    return;
+  }
+}
+
+beforeAll(async () => {
+  previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  agentDir = await mkdtemp(join(tmpdir(), "skill-autoloader-gpui-rpc-"));
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+});
+
+afterAll(async () => {
+  if (previousAgentDir === undefined) {
+    delete process.env.PI_CODING_AGENT_DIR;
+  } else {
+    process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  }
+  if (previousInteractiveHost === undefined) {
+    delete process.env.GENTLE_SHELL_INTERACTIVE_HOST;
+  } else {
+    process.env.GENTLE_SHELL_INTERACTIVE_HOST = previousInteractiveHost;
+  }
+  await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+});
+
+function handlerWith(interaction: InteractionPort): LifecycleHandler {
+  return new LifecycleHandler(
+    { trusted: false },
+    new InitializeConfiguration(new FilesystemConfigRepository(), logger),
+    new FakeCatalog(),
+    new FakeResolveSkills(),
+    new FakeLoadSkills(),
+    new FakeManageSkillPolicy(),
+    { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+    new MatchEvaluator(),
+    interaction,
+    new FilesystemConfigRepository(),
+    logger,
+  );
+}
+
+async function withInteractiveHost(
+  value: string | undefined,
+  action: () => Promise<void>,
+): Promise<void> {
+  previousInteractiveHost = process.env.GENTLE_SHELL_INTERACTIVE_HOST;
+  if (value === undefined) {
+    delete process.env.GENTLE_SHELL_INTERACTIVE_HOST;
+  } else {
+    process.env.GENTLE_SHELL_INTERACTIVE_HOST = value;
+  }
+  try {
+    await action();
+  } finally {
+    if (previousInteractiveHost === undefined) {
+      delete process.env.GENTLE_SHELL_INTERACTIVE_HOST;
+    } else {
+      process.env.GENTLE_SHELL_INTERACTIVE_HOST = previousInteractiveHost;
+    }
+    previousInteractiveHost = undefined;
+  }
+}
+
+describe("gpui-rpc contract", () => {
+  it("maps select/confirm/input/editor/notify to the host dialogs", async () => {
+    const dialogs: string[] = [];
+    const ui = {
+      select: async () => {
+        dialogs.push("select");
+        return "chosen";
+      },
+      confirm: async () => {
+        dialogs.push("confirm");
+        return true;
+      },
+      input: async () => {
+        dialogs.push("input");
+        return "text";
+      },
+      editor: async () => {
+        dialogs.push("editor");
+        return "json";
+      },
+      notify: (options: { message: string }) => {
+        dialogs.push("notify");
+      },
+    };
+    const port = new PiUiAdapter(
+      ui as unknown as {
+        select: unknown;
+        confirm: unknown;
+        input: unknown;
+        editor: unknown;
+        notify: unknown;
+      },
+    );
+
+    expect(
+      await port.select({ items: [{ label: "a", value: "a" }], prompt: "p" }),
+    ).toBe("chosen");
+    expect(await port.confirm({ prompt: "p" })).toBe(true);
+    expect(await port.input({ prompt: "p" })).toBe("text");
+    expect(await port.editor({ prompt: "p" })).toBe("json");
+    port.notify({ message: "m" });
+    expect(dialogs).toEqual(["select", "confirm", "input", "editor", "notify"]);
+  });
+
+  it("treats cancelled dialogs as null or false", async () => {
+    const ui = {
+      select: async () => null,
+      confirm: async () => false,
+      input: async () => null,
+      editor: async () => null,
+      notify: () => {},
+    };
+    const port = new PiUiAdapter(
+      ui as unknown as {
+        select: unknown;
+        confirm: unknown;
+        input: unknown;
+        editor: unknown;
+        notify: unknown;
+      },
+    );
+
+    expect(await port.select({ items: [], prompt: "p" })).toBe(null);
+    expect(await port.confirm({ prompt: "p" })).toBe(false);
+    expect(await port.input({ prompt: "p" })).toBe(null);
+    expect(await port.editor({ prompt: "p" })).toBe(null);
+  });
+
+  it("treats dialog failures as cancellation", async () => {
+    const ui = {
+      select: async () => {
+        throw new Error("dialog crashed");
+      },
+      confirm: async () => {
+        throw new Error("dialog crashed");
+      },
+      input: async () => {
+        throw new Error("dialog crashed");
+      },
+      editor: async () => {
+        throw new Error("dialog crashed");
+      },
+      notify: () => {},
+    };
+    const port = new PiUiAdapter(
+      ui as unknown as {
+        select: unknown;
+        confirm: unknown;
+        input: unknown;
+        editor: unknown;
+        notify: unknown;
+      },
+    );
+
+    expect(await port.select({ items: [], prompt: "p" })).toBe(null);
+    expect(await port.confirm({ prompt: "p" })).toBe(false);
+    expect(await port.input({ prompt: "p" })).toBe(null);
+    expect(await port.editor({ prompt: "p" })).toBe(null);
+  });
+
+  it("awaits slow dialogs instead of imposing its own timeout", async () => {
+    let resolveSelect!: (value: unknown) => void;
+    const ui = {
+      select: async () =>
+        new Promise((resolve) => {
+          resolveSelect = resolve;
+        }),
+      confirm: async () => false,
+      input: async () => null,
+      editor: async () => null,
+      notify: () => {},
+    };
+    const port = new PiUiAdapter(
+      ui as unknown as {
+        select: unknown;
+        confirm: unknown;
+        input: unknown;
+        editor: unknown;
+        notify: unknown;
+      },
+    );
+
+    const promise = port.select({
+      items: [{ label: "a", value: "a" }],
+      prompt: "p",
+    });
+    setTimeout(() => resolveSelect("late"), 50);
+    await expect(promise).resolves.toBe("late");
+  });
+
+  it("offers onboarding in rpc only when GENTLE_SHELL_INTERACTIVE_HOST=1", async () => {
+    const makeInteraction = () =>
+      ({
+        select: async () => null,
+        confirm: async () => false,
+        input: async () => null,
+        editor: async () => null,
+        notify: () => {},
+      }) as InteractionPort;
+
+    await withInteractiveHost("1", async () => {
+      const selectCalls: number[] = [];
+      const interaction = makeInteraction();
+      interaction.select = async () => {
+        selectCalls.push(1);
+        return null;
+      };
+      const handler = handlerWith(interaction);
+      await handler.handleSessionStart({
+        isProjectTrusted: () => false,
+        host: "rpc",
+      } as unknown as ExtensionContext);
+      expect(selectCalls).toEqual([1]);
+      expect(await new FilesystemConfigRepository().read()).toEqual(
+        initialAutoLoaderConfig(),
+      );
+    });
+
+    await withInteractiveHost(undefined, async () => {
+      const selectCalls: number[] = [];
+      const interaction = makeInteraction();
+      interaction.select = async () => {
+        selectCalls.push(1);
+        return null;
+      };
+      const handler = handlerWith(interaction);
+      await handler.handleSessionStart({
+        isProjectTrusted: () => false,
+        host: "rpc",
+      } as unknown as ExtensionContext);
+      expect(selectCalls).toEqual([]);
+    });
+  });
+
+  it("uses only ctx.ui primitives and no GPUI-specific UI", async () => {
+    const touched: string[] = [];
+    const ui = new Proxy(
+      {},
+      {
+        get: (_target, prop: string) => {
+          touched.push(prop);
+          return () => {};
+        },
+      },
+    ) as unknown as {
+      select: unknown;
+      confirm: unknown;
+      input: unknown;
+      editor: unknown;
+      notify: unknown;
+      custom: unknown;
+    };
+
+    const port = new PiUiAdapter(ui);
+    await port.select({ items: [], prompt: "p" });
+    await port.confirm({ prompt: "p" });
+    await port.input({ prompt: "p" });
+    await port.editor({ prompt: "p" });
+    port.notify({ message: "p" });
+
+    expect(touched.sort()).toEqual([
+      "confirm",
+      "editor",
+      "input",
+      "notify",
+      "select",
+    ]);
+  });
+});
