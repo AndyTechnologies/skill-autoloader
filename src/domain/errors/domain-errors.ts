@@ -20,7 +20,10 @@ export abstract class DomainError extends Error {
  */
 export class SkillNotFoundError extends DomainError {
   constructor(identity: SkillId) {
-    super(`skill not found: ${identity.name}:${identity.scope}:${identity.source}`, "skill_not_found");
+    super(
+      `skill not found: ${identity.name}:${identity.scope}:${identity.source}`,
+      "skill_not_found",
+    );
   }
 }
 
@@ -39,7 +42,10 @@ export class InvalidSkillIdentityError extends DomainError {
  */
 export class InvalidActivationPolicyError extends DomainError {
   constructor(value: unknown) {
-    super(`invalid activation policy: ${JSON.stringify(value)}`, "invalid_activation_policy");
+    super(
+      `invalid activation policy: ${JSON.stringify(value)}`,
+      "invalid_activation_policy",
+    );
   }
 }
 

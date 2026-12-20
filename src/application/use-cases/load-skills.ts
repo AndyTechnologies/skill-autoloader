@@ -25,17 +25,28 @@ export class LoadSkills {
     private readonly logger: LoggerPort,
   ) {}
 
-  async execute(skills: readonly Skill[], reasonFor: (skill: Skill) => string): Promise<readonly LoadedSkill[]> {
+  async execute(
+    skills: readonly Skill[],
+    reasonFor: (skill: Skill) => string,
+  ): Promise<readonly LoadedSkill[]> {
     const loaded: LoadedSkill[] = [];
     for (const skill of skills) {
       const content = await this.content.readSkill(skill);
       if (content.readError) {
-        this.logger.warn(`skipping skill ${skill.identity.name}: ${content.readError}`);
+        this.logger.warn(
+          `skipping skill ${skill.identity.name}: ${content.readError}`,
+        );
         continue;
       }
       loaded.push({ skill, content, reason: reasonFor(skill) });
     }
-    await this.injector.inject(loaded.map((l) => ({ skill: l.skill, content: l.content, reason: l.reason })));
+    await this.injector.inject(
+      loaded.map((l) => ({
+        skill: l.skill,
+        content: l.content,
+        reason: l.reason,
+      })),
+    );
     this.logger.debug(`loaded ${loaded.length} skills`);
     return loaded;
   }

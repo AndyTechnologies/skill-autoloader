@@ -16,7 +16,10 @@ export interface SkillConfig {
  */
 export interface AutoLoaderConfig {
   readonly schemaVersion: number;
-  readonly onboarding: { readonly completed: boolean; readonly dismissed: boolean };
+  readonly onboarding: {
+    readonly completed: boolean;
+    readonly dismissed: boolean;
+  };
   readonly defaultPolicy: ActivationPolicy;
   readonly skills: Record<string, SkillConfig>;
   readonly preferences: {

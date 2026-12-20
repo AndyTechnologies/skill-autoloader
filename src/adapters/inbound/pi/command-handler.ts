@@ -3,7 +3,8 @@
  *
  * Subcommands: setup, list, status, reset, diagnostics.
  */
-export type SkillAutoloaderCommand = "setup" | "list" | "status" | "reset" | "diagnostics";
+export type SkillAutoloaderCommand =
+  "setup" | "list" | "status" | "reset" | "diagnostics";
 
 export interface ParsedCommand {
   readonly command: SkillAutoloaderCommand;

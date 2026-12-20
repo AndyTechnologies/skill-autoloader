@@ -39,7 +39,10 @@ function collectTsFiles(dir: string): string[] {
   return out;
 }
 
-function hasForbiddenImport(source: string, forbidden: readonly string[]): boolean {
+function hasForbiddenImport(
+  source: string,
+  forbidden: readonly string[],
+): boolean {
   return forbidden.some((f) => {
     const patterns = [
       `import "${f}"`,

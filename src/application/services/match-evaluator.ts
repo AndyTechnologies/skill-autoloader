@@ -30,7 +30,9 @@ export class MatchEvaluator {
     const termMatch =
       rule.promptTerms.length === 0
         ? false
-        : rule.promptTerms.some((term) => promptLower.includes(term.toLowerCase()));
+        : rule.promptTerms.some((term) =>
+            promptLower.includes(term.toLowerCase()),
+          );
 
     const extensionMatch =
       rule.extensions.length === 0
@@ -60,7 +62,10 @@ export class MatchEvaluator {
     );
   }
 
-  private matchGlobs(globs: readonly string[], paths: readonly string[]): boolean {
+  private matchGlobs(
+    globs: readonly string[],
+    paths: readonly string[],
+  ): boolean {
     if (globs.length === 0) {
       return false;
     }

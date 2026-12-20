@@ -18,23 +18,38 @@ export class PiUiAdapter implements InteractionPort {
     // Minimal constructor; the concrete ctx.ui is injected at bootstrap.
   }
 
-  select<T>(options: { readonly items: readonly { label: string; value: T }[]; readonly prompt?: string }): Promise<T | null> {
+  select<T>(options: {
+    readonly items: readonly { label: string; value: T }[];
+    readonly prompt?: string;
+  }): Promise<T | null> {
     return Promise.resolve(null);
   }
 
-  confirm(options: { readonly prompt: string; readonly defaultValue?: boolean }): Promise<boolean> {
+  confirm(options: {
+    readonly prompt: string;
+    readonly defaultValue?: boolean;
+  }): Promise<boolean> {
     return Promise.resolve(false);
   }
 
-  input(options: { readonly prompt: string; readonly defaultValue?: string }): Promise<string | null> {
+  input(options: {
+    readonly prompt: string;
+    readonly defaultValue?: string;
+  }): Promise<string | null> {
     return Promise.resolve(null);
   }
 
-  editor(options: { readonly prompt: string; readonly defaultValue?: string }): Promise<string | null> {
+  editor(options: {
+    readonly prompt: string;
+    readonly defaultValue?: string;
+  }): Promise<string | null> {
     return Promise.resolve(null);
   }
 
-  notify(options: { readonly message: string; readonly kind?: "info" | "warn" | "error" }): void {
+  notify(options: {
+    readonly message: string;
+    readonly kind?: "info" | "warn" | "error";
+  }): void {
     // no-op stub
   }
 }

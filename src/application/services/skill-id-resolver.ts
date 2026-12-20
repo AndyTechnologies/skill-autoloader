@@ -1,5 +1,8 @@
 import type { SkillId } from "../../domain/value-objects/skill-id.ts";
-import { skillIdToString, parseSkillId } from "../../domain/value-objects/skill-id.ts";
+import {
+  skillIdToString,
+  parseSkillId,
+} from "../../domain/value-objects/skill-id.ts";
 
 /**
  * SkillIdResolver — application helper for building and parsing skill identities.

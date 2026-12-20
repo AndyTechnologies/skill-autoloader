@@ -10,8 +10,16 @@ import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 export class SystemPromptAdapter implements PromptInjectorPort {
   constructor(private readonly logger: LoggerPort) {}
 
-  async inject(skills: readonly { readonly skill: Skill; readonly content: SkillContent; readonly reason: string }[]): Promise<void> {
-    this.logger.debug(`injecting ${skills.length} skills into system prompt section`);
+  async inject(
+    skills: readonly {
+      readonly skill: Skill;
+      readonly content: SkillContent;
+      readonly reason: string;
+    }[],
+  ): Promise<void> {
+    this.logger.debug(
+      `injecting ${skills.length} skills into system prompt section`,
+    );
   }
 
   async clear(): Promise<void> {

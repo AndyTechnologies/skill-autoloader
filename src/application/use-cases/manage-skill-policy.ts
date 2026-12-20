@@ -13,10 +13,18 @@ export class ManageSkillPolicy {
     private readonly logger: LoggerPort,
   ) {}
 
-  async execute(identity: SkillId, policy: ActivationPolicy, matchRule?: MatchRule): Promise<void> {
+  async execute(
+    identity: SkillId,
+    policy: ActivationPolicy,
+    matchRule?: MatchRule,
+  ): Promise<void> {
     const cfg = await this.config.read();
     const key = `${identity.name}:${identity.scope}:${identity.source}`;
-    cfg.skills[key] = { identity: key, policy, ...(matchRule ? { matchRule } : {}) };
+    cfg.skills[key] = {
+      identity: key,
+      policy,
+      ...(matchRule ? { matchRule } : {}),
+    };
     await this.config.write(cfg);
     this.logger.info(`policy updated for ${key}: ${policy}`);
   }

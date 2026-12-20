@@ -1,4 +1,7 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import type { InteractionPort } from "../../../application/ports/interaction.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 
@@ -21,9 +24,7 @@ export class PiExtensionAdapter {
     );
     this.pi.on(
       "before_agent_start",
-      this.handleBeforeAgentStart.bind(this) as (
-        ...args: unknown[]
-      ) => unknown,
+      this.handleBeforeAgentStart.bind(this) as (...args: unknown[]) => unknown,
     );
     this.pi.registerCommand(
       "skill-autoloader",
@@ -40,7 +41,10 @@ export class PiExtensionAdapter {
     this.logger.debug("before_agent_start");
   }
 
-  private async handleCommand(_ctx: ExtensionContext, _args: string[]): Promise<void> {
+  private async handleCommand(
+    _ctx: ExtensionContext,
+    _args: string[],
+  ): Promise<void> {
     this.logger.debug("skill-autoloader command invoked");
   }
 }

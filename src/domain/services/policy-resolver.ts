@@ -63,7 +63,10 @@ export class PolicyResolver implements PolicyResolver {
   /**
    * Resolve the effective activation policy for one skill.
    */
-  resolvePolicy(identity: SkillId, context: PolicyResolverContext): ResolvedPolicy {
+  resolvePolicy(
+    identity: SkillId,
+    context: PolicyResolverContext,
+  ): ResolvedPolicy {
     const defaultPolicy = context.defaultPolicy ?? DEFAULT_ACTIVATION_POLICY;
     const configured = context.configured;
     const identityString = skillIdToString(identity);
@@ -123,5 +126,8 @@ export interface PolicyResolver {
   /**
    * Resolve the effective activation policy for one skill.
    */
-  resolvePolicy(identity: SkillId, context: PolicyResolverContext): ResolvedPolicy;
+  resolvePolicy(
+    identity: SkillId,
+    context: PolicyResolverContext,
+  ): ResolvedPolicy;
 }

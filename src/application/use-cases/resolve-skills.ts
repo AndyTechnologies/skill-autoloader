@@ -37,7 +37,9 @@ export class ResolveSkills {
     private readonly logger: LoggerPort,
   ) {}
 
-  async execute(defaultPolicy: ActivationPolicy = DEFAULT_ACTIVATION_POLICY): Promise<readonly ResolvedSkill[]> {
+  async execute(
+    defaultPolicy: ActivationPolicy = DEFAULT_ACTIVATION_POLICY,
+  ): Promise<readonly ResolvedSkill[]> {
     const skills = await this.catalog.discover();
     const cfg = await this.config.read();
     const resolver = new PolicyResolver();

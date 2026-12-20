@@ -26,7 +26,10 @@ export const ACTIVATION_POLICIES: readonly ActivationPolicy[] = [
  * When `disable-model-invocation: true` is active these must not silently
  * override an explicit configuration (see policy-resolver, block T3).
  */
-export const AUTOMATIC_POLICIES: readonly ActivationPolicy[] = ["always", "match"];
+export const AUTOMATIC_POLICIES: readonly ActivationPolicy[] = [
+  "always",
+  "match",
+];
 
 /**
  * Type guard: true when `value` is one of the four activation policies.

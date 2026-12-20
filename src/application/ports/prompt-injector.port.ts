@@ -11,7 +11,13 @@ export interface PromptInjectorPort {
   /**
    * Inject the selected skills' instructions into the system prompt section.
    */
-  inject(skills: readonly { readonly skill: Skill; readonly content: SkillContent; readonly reason: string }[]): Promise<void>;
+  inject(
+    skills: readonly {
+      readonly skill: Skill;
+      readonly content: SkillContent;
+      readonly reason: string;
+    }[],
+  ): Promise<void>;
   /**
    * Remove only the skill_autoloader section when no skills are selected.
    */
