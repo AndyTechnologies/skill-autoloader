@@ -1,0 +1,46 @@
+{
+  "name": "pi-skill-autoloader",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Deterministic agent skill loading and policy management for Pi, Gentle Shell and Gentle Shell GPUI.",
+  "license": "MIT",
+  "repository": "git+https://github.com/AndyTechnologies/skill-autoloader.git",
+  "homepage": "https://github.com/AndyTechnologies/skill-autoloader",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-coding-agent",
+    "gentle-shell",
+    "gentle-shell-extension",
+    "gentle-ai",
+    "agent-skills",
+    "skill-management",
+    "skill-autoloader"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "prettier": "^3.9.8",
+    "typescript": "^7.1.2"
+  },
+  "pi": {
+    "extensions": [
+      "./src/adapters/inbound/pi/extension.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test",
+    "test:watch": "bun test --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:boundaries": "bun run scripts/check-boundaries.ts",
+    "package:check": "node -e \"const p=require('./package.json');['name','version','type','license','repository','homepage','keywords','engines','peerDependencies','pi'].forEach(k=>{if(!(k in p))throw new Error('missing package.json field: '+k)});if(!Array.isArray(p.pi.extensions)||!p.pi.extensions.includes('./src/adapters/inbound/pi/extension.ts'))throw new Error('pi manifest extensions missing');console.log('package:check ok');\"",
+    "check": "bun run format:check && bun run typecheck && bun run check:boundaries && bun test && bun run package:check"
+  }
+}
