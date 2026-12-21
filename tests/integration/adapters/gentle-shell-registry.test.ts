@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   mkdir,
   mkdtemp,
@@ -263,7 +263,10 @@ describe("GentleShellRegistryAdapter", () => {
       const weird = entries.find((e) => e.name === "weird-name");
       expect(weird).toBeDefined();
       expect(weird!.description).toBe("description with | pipe");
-      expect(weird!.skillMdPath).toBe(
+      // parseRegistryTable keeps the declared forward slashes; join() emits
+      // path.sep (backslash on Windows). Normalize before comparing so the
+      // assertion holds on every OS.
+      expect(weird!.skillMdPath.split("/").join(sep)).toBe(
         join(iso, "skills", "weird|name", "SKILL.md"),
       );
 
