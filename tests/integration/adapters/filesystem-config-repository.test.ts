@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll } from "bun:test";
+import { describe, expect, it, beforeEach, afterEach } from "bun:test";
 import { join, resolve } from "node:path";
 import {
   writeFile,
