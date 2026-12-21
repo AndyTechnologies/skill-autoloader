@@ -255,7 +255,10 @@ describe("GentleShellRegistryAdapter", () => {
 
       const entries = parseRegistryTable(rows.replaceAll("{{ROOT}}", iso));
 
-      expect(entries.map((e) => e.name).sort()).toEqual(["plain", "weird-name"]);
+      expect(entries.map((e) => e.name).sort()).toEqual([
+        "plain",
+        "weird-name",
+      ]);
 
       const weird = entries.find((e) => e.name === "weird-name");
       expect(weird).toBeDefined();
