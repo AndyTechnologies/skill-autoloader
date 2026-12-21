@@ -209,7 +209,7 @@ async function readDisableModelInvocation(
  *
  * Only reads the registry file; never writes or generates it (S5g/h).
  */
-function parseRegistryTable(markdown: string): RegistryEntry[] {
+export function parseRegistryTable(markdown: string): RegistryEntry[] {
   const entries: RegistryEntry[] = [];
   for (const line of markdown.split(/\r?\n/)) {
     if (!line.startsWith("|")) {

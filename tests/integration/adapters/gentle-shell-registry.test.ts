@@ -12,6 +12,7 @@ import {
 import { tmpdir, homedir } from "node:os";
 import {
   GentleShellRegistryAdapter,
+  parseRegistryTable,
   userSkillDirs,
 } from "../../../src/adapters/outbound/gentle-shell/registry.adapter.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
@@ -244,43 +245,28 @@ describe("GentleShellRegistryAdapter", () => {
   });
 
   describe("parseRegistryTable()", () => {
-    it("unescapes escaped pipes inside cells instead of misaligning columns", async () => {
+    it("unescapes escaped pipes inside cells instead of misaligning columns", () => {
+      const iso = "/tmp/skill-autoloader-parse-registry-root";
       const rows = `| Skill | Trigger / description | Scope | Path |
 | --- | --- | --- | --- |
 | \`weird-name\` | description with \\| pipe | user | {{ROOT}}/skills/weird\\|name/SKILL.md |
 | \`plain\` | plain description | user | {{ROOT}}/skills/plain/SKILL.md |
 `;
-      const iso = await setupIso(rows);
-      try {
-        // The unescaped path contains a literal "|" in a directory name.
-        await mkdir(join(iso, "skills", "weird|name"), { recursive: true });
-        await writeFile(
-          join(iso, "skills", "weird|name", "SKILL.md"),
-          "# weird",
-          "utf8",
-        );
-        await writeSkillFile(iso, "plain", "# plain");
 
-        const adapter = new GentleShellRegistryAdapter(
-          logger,
-          () => false,
-          iso,
-        );
-        const skills = await adapter.discover();
-        expect(skills.map((s) => s.name).sort()).toEqual([
-          "plain",
-          "weird-name",
-        ]);
+      const entries = parseRegistryTable(rows.replaceAll("{{ROOT}}", iso));
 
-        const weird = skills.find((s) => s.name === "weird-name");
-        expect(weird).toBeDefined();
-        expect(weird!.description).toBe("description with | pipe");
-        expect(weird!.skillMdPath).toBe(
-          join(iso, "skills", "weird|name", "SKILL.md"),
-        );
-      } finally {
-        await rm(iso, { recursive: true, force: true });
-      }
+      expect(entries.map((e) => e.name).sort()).toEqual(["plain", "weird-name"]);
+
+      const weird = entries.find((e) => e.name === "weird-name");
+      expect(weird).toBeDefined();
+      expect(weird!.description).toBe("description with | pipe");
+      expect(weird!.skillMdPath).toBe(
+        join(iso, "skills", "weird|name", "SKILL.md"),
+      );
+
+      const plain = entries.find((e) => e.name === "plain");
+      expect(plain).toBeDefined();
+      expect(plain!.description).toBe("plain description");
     });
 
     it("skips rows with fewer than 4 cells without throwing", async () => {
