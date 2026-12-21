@@ -63,9 +63,9 @@ class CompositeSkillCatalog {
     private readonly logger: LoggerPort,
   ) {}
 
-  async discover(): Promise<readonly Skill[]> {
-    const piSkills = await this.pi.discover();
-    const registrySkills = await this.registry.discover();
+  async discover(cwd?: string): Promise<readonly Skill[]> {
+    const piSkills = await this.pi.discover(cwd);
+    const registrySkills = await this.registry.discover(cwd);
 
     const byIdentity = new Map<string, Skill>();
     const seenPaths = new Set<string>();
@@ -133,6 +133,7 @@ export class Container {
     const registry = new GentleShellRegistryAdapter(
       logger,
       () => projectTrust.trusted,
+      "",
     );
     const catalog = new CompositeSkillCatalog(piInventory, registry, logger);
     const contentReader = new FilesystemSkillContentReader();
@@ -175,11 +176,9 @@ export class Container {
 
     this.pi.on(
       "before_agent_start",
-      async (event: BeforeAgentStartEvent, _ctx: ExtensionContext) => {
+      async (event: BeforeAgentStartEvent, ctx: ExtensionContext) => {
         // Feed the current event's Pi inventory into the discovery adapter
         // before the catalog is consulted (S4/S5: Pi inventory is authoritative).
-        // `systemPromptOptions` only declares `sections` in the real contract;
-        // the skills list is read defensively through a cast.
         const rawOptions = event.systemPromptOptions as unknown as {
           readonly skills?: readonly unknown[];
         } | null;
@@ -188,7 +187,10 @@ export class Container {
           : [];
         piInventory.setPiSkills(piSkills);
 
-        await lifecycle.handleBeforeAgentStart(event);
+        // Hand the real Pi context (contextFiles, skills, cwd) to the lifecycle
+        // handler so match-rule evaluation can use the actual request context
+        // instead of only the working directory (P1.1).
+        await lifecycle.handleBeforeAgentStart(event, ctx);
         return {};
       },
     );
@@ -222,7 +224,7 @@ export class Container {
             break;
           }
           case "list": {
-            const skills = await discoverSkills.execute();
+            const skills = await discoverSkills.execute(ctx.cwd);
             logger.info(
               `skill-autoloader: ${skills.length} skill(s) discovered`,
             );
@@ -233,7 +235,7 @@ export class Container {
             break;
           }
           case "status": {
-            const resolved = await resolveSkills.execute();
+            const resolved = await resolveSkills.execute(undefined, ctx.cwd);
             const counts: Record<string, number> = {};
             for (const resolution of resolved) {
               counts[resolution.policy] = (counts[resolution.policy] ?? 0) + 1;

@@ -195,7 +195,7 @@ async function readDisableModelInvocation(
       continue;
     }
     const key = line.slice(0, separator).trim();
-    if (key !== "disableModelInvocation") {
+    if (key !== "disable-model-invocation") {
       continue;
     }
     return line.slice(separator + 1).trim() === "true";
@@ -265,15 +265,16 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
   constructor(
     private readonly logger: LoggerPort,
     private readonly isProjectTrusted: () => boolean,
-    private readonly cwd: string = process.cwd(),
+    private readonly cwd: string,
   ) {
     this.registryPath = resolve(cwd, REGISTRY_FILE);
   }
 
-  async discover(): Promise<readonly Skill[]> {
+  async discover(cwd?: string): Promise<readonly Skill[]> {
+    const effectiveCwd = cwd ?? this.cwd;
     let raw: string;
     try {
-      raw = await fs.readFile(this.registryPath, "utf8");
+      raw = await fs.readFile(resolve(effectiveCwd, REGISTRY_FILE), "utf8");
     } catch (err) {
       const code =
         err instanceof Object &&
@@ -305,7 +306,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     // Rule f: skill roots allowlist — resolved once per discover() call so
     // canonical skill paths are compared against canonical roots.
-    const roots = await resolvedSkillRoots(this.cwd);
+    const roots = await resolvedSkillRoots(effectiveCwd);
 
     for (const entry of entries) {
       // Rule d: absolute path required.

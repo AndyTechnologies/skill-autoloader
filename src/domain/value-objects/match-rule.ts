@@ -1,3 +1,5 @@
+import { CorruptConfigurationError } from "../errors/domain-errors.ts";
+
 /**
  * MatchRule — conditions under which a `match` policy skill activates (S6).
  *
@@ -48,4 +50,78 @@ export function normalizeMatchRule(rule: MatchRule): MatchRule {
     extensions: rule.extensions.map((ext) => ext.toLowerCase()),
     pathGlobs: rule.pathGlobs,
   };
+}
+
+/**
+ * True when `value` is a plain object (not null, not array, Object.prototype).
+ */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+/**
+ * True when `value` is an array of non-empty, non-whitespace-only strings.
+ * Empty arrays are allowed; individual strings must not be blank.
+ */
+function isNonEmptyStringArray(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item): item is string => typeof item === "string" && item.trim() !== "",
+    )
+  );
+}
+
+/**
+ * Validate a match rule value. Throws `CorruptConfigurationError` when the
+ * rule is malformed:
+ * - `mode` must be `"any"` or `"all"` (required).
+ * - `promptTerms`, `extensions`, `pathGlobs` must be arrays of strings
+ *   (required, not optional/undefined). Empty arrays are allowed per
+ *   category, but at least one category must contain a condition.
+ * - No empty or whitespace-only strings in any category.
+ * - At least one condition must exist across all categories.
+ *
+ * Never returns false on invalid input — it throws, so no malformed rule
+ * can silently reach the MatchEvaluator (P1.2).
+ */
+export function validateMatchRule(value: unknown): asserts value is MatchRule {
+  if (!isPlainObject(value)) {
+    throw new CorruptConfigurationError("matchRule must be a JSON object");
+  }
+  const rule = value as Record<string, unknown>;
+  if (rule.mode !== "any" && rule.mode !== "all") {
+    throw new CorruptConfigurationError(
+      'matchRule.mode must be "any" or "all"',
+    );
+  }
+  for (const category of ["promptTerms", "extensions", "pathGlobs"]) {
+    const categoryValue = rule[category];
+    if (!Array.isArray(categoryValue)) {
+      throw new CorruptConfigurationError(
+        `matchRule.${category} must be an array of strings`,
+      );
+    }
+    for (const item of categoryValue) {
+      if (typeof item !== "string" || item.trim() === "") {
+        throw new CorruptConfigurationError(
+          `matchRule.${category} must be an array of non-empty strings`,
+        );
+      }
+    }
+  }
+  if (
+    (rule.promptTerms as unknown[]).length === 0 &&
+    (rule.extensions as unknown[]).length === 0 &&
+    (rule.pathGlobs as unknown[]).length === 0
+  ) {
+    throw new CorruptConfigurationError(
+      "matchRule must have at least one condition in promptTerms, extensions or pathGlobs",
+    );
+  }
 }

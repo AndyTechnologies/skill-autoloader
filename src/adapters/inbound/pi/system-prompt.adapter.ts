@@ -77,6 +77,10 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
  * Build the `skill_autoloader` section text. Every loaded skill is identified
  * by origin, activation reason and baseDir, and its full (unsummarized)
  * SKILL.md instruction content is preserved (S4/S9).
+ *
+ * The code fence uses enough backticks to never be terminated by the skill
+ * content itself (P2.2): if the content contains triple backticks, a 4-backtick
+ * fence is used, and so on. Nested code blocks are preserved intact.
  */
 function buildInstructions(skills: readonly InjectedSkill[]): string {
   const lines: string[] = [];
@@ -88,6 +92,8 @@ function buildInstructions(skills: readonly InjectedSkill[]): string {
   lines.push("");
 
   for (const { skill, content, reason } of skills) {
+    const fenceSize = maxBacktickRun(content.content) + 1;
+    const fence = "`".repeat(Math.max(fenceSize, 3));
     lines.push(`# Skill: ${skill.identity.name}`);
     lines.push(`- origin: ${skill.origin}`);
     lines.push(`- policy: ${skill.policy}`);
@@ -97,11 +103,32 @@ function buildInstructions(skills: readonly InjectedSkill[]): string {
     lines.push(`- content size: ${content.size} characters`);
     lines.push("");
     lines.push("## Instructions");
-    lines.push("```");
+    lines.push(fence);
     lines.push(content.content);
-    lines.push("```");
+    lines.push(fence);
     lines.push("");
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Returns the length of the longest run of consecutive backtick characters in
+ * `text`. Used to size the code fence so skill content never terminates it
+ * prematurely (P2.2).
+ */
+function maxBacktickRun(text: string): number {
+  let max = 0;
+  let run = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charAt(i) === "`") {
+      run += 1;
+      if (run > max) {
+        max = run;
+      }
+    } else {
+      run = 0;
+    }
+  }
+  return max;
 }

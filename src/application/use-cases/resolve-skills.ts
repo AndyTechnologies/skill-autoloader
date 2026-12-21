@@ -39,8 +39,9 @@ export class ResolveSkills {
 
   async execute(
     defaultPolicy: ActivationPolicy = DEFAULT_ACTIVATION_POLICY,
+    cwd?: string,
   ): Promise<readonly ResolvedSkill[]> {
-    const skills = await this.catalog.discover();
+    const skills = await this.catalog.discover(cwd);
     const cfg = await this.config.read();
     const resolver = new PolicyResolver();
     // The persisted config's defaultPolicy wins when present; otherwise the
@@ -56,13 +57,10 @@ export class ResolveSkills {
         matchRule: configured?.matchRule,
         // P1.5: disableModelInvocation se propaga desde cualquiera de las dos
         // fuentes; si alguna es true, el skill queda bajo la restricción.
-        // `configured` se lee del SkillConfig del puerto de configuración, que
-        // no declara el campo; se accede con un cast al tipo de dominio.
+        // Tanto SkillConfig del puerto como Skill del dominio declaran el campo.
         disableModelInvocation:
-          (configured as { readonly disableModelInvocation?: boolean })
-            ?.disableModelInvocation === true ||
-          (skill as { readonly disableModelInvocation?: boolean })
-            .disableModelInvocation === true,
+          configured?.disableModelInvocation === true ||
+          skill.disableModelInvocation === true,
       });
       resolved.push({
         skill,

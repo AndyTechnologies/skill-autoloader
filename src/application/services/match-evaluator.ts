@@ -85,8 +85,13 @@ export class MatchEvaluator {
   }
 
   private globMatches(pattern: string, path: string): boolean {
-    // Simple but rigorous glob: supports **, *, ?, character classes.
-    const regex = new RegExp(`^${this.globToRegex(pattern)}$`);
+    let regex: RegExp;
+    try {
+      regex = new RegExp(`^${this.globToRegex(pattern)}$`);
+    } catch {
+      // Invalid glob pattern (e.g. malformed character class): never matches.
+      return false;
+    }
     return regex.test(path);
   }
 
@@ -108,6 +113,22 @@ export class MatchEvaluator {
       } else if (c === "?") {
         out += "[^/]";
         i += 1;
+      } else if (c === "[") {
+        // Character class [..], [^..], [a-z]: locate closing bracket.
+        const close = pattern.indexOf("]", i + 1);
+        if (close === -1) {
+          // Unclosed bracket: escape as literal.
+          out += "\\[";
+          i += 1;
+        } else {
+          const classContent = pattern.slice(i + 1, close);
+          // Pass through valid character-class content (negation, ranges,
+          // escaped chars). Wrap in non-capturing group.
+          out += "(?:";
+          out += this.escapeCharClass(classContent);
+          out += ")";
+          i = close + 1;
+        }
       } else if (c === ".") {
         out += "\\.";
         i += 1;
@@ -115,8 +136,38 @@ export class MatchEvaluator {
         out += "/";
         i += 1;
       } else {
-        out += c.replace(/[\\^$+()|{}[\]]/g, "\\$&");
+        out += c.replace(/[\\^$+()|{}]/g, "\\$&");
         i += 1;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Escape a character-class body for safe inclusion inside `(?:...)`.
+   * Inside a character class only `]`, `^` (when not leading) and `-` (when
+   * not leading/trailing) need escaping; backslash is always escaped.
+   */
+  private escapeCharClass(content: string): string {
+    let out = "";
+    for (let i = 0; i < content.length; i++) {
+      const c = content.charAt(i);
+      if (c === "\\") {
+        out += "\\\\";
+        // Skip the escaped character: pass it through literally.
+        if (i + 1 < content.length) {
+          out += content.charAt(i + 1);
+          i += 1;
+        }
+      } else if (c === "]") {
+        out += "\\]";
+      } else if (c === "^" && i !== 0) {
+        out += "\\^";
+      } else if (c === "-" && i !== 0 && i !== content.length - 1) {
+        // `-` between two characters could be a range; keep as-is.
+        out += "-";
+      } else {
+        out += c;
       }
     }
     return out;

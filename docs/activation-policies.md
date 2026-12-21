@@ -17,12 +17,24 @@ Skill AutoLoader defines four activation policies. Each discovered skill resolve
 
 ## disable-model-invocation constraint
 
-A skill may carry `disableModelInvocation: true` (from its SKILL.md frontmatter or config). This is a **skill-level constraint**: automatic `always`/`match` policies cannot silently override it.
+A skill may carry `disable-model-invocation: true` (from its SKILL.md frontmatter). This is a **skill-level constraint**: automatic `always`/`match` policies cannot silently override it.
 
 - If a skill is **explicitly configured** with an automatic policy (`always` or `match`) and `disable-model-invocation` is active, the configured policy is **kept but flagged** — the explicit user choice is respected, and consumers can see the flag in the resolution reason.
 - If no policy is configured and `defaultPolicy` would be automatic (`always` or `match`), the automatic default is **suppressed** and the skill resolves to `disabled` — it is never silently auto-invoked.
 
 `optional` and `disabled` are never affected by the constraint (they never auto-invoke).
+
+## Relationship with Pi's native skill inventory
+
+Pi maintains its own skill inventory in `systemPromptOptions.skills` and manages which skills appear in the native system prompt via `formatSkillsForPrompt`. Skills with `disableModelInvocation: true` are excluded from Pi's native prompt.
+
+AutoLoader's relationship to Pi's native inventory:
+
+- **AutoLoader injects only into `sections.skill_autoloader`.** It never touches `systemPrompt`, `forceSystemPrompt`, `appendSystemPrompt`, or any other section key.
+- **AutoLoader does not modify `skills[]` on the `before_agent_start` event.** The Pi inventory list is read-only from AutoLoader's perspective.
+- **AutoLoader does not manage third-party skills.** Skills discovered through Pi's native inventory (including those with `disableModelInvocation: true`) are not added, removed, or modified by AutoLoader.
+- **`disabled` in AutoLoader means "not auto-loaded via AutoLoader."** It does not guarantee the skill is hidden from Pi's native inventory — that is a Pi-level concern managed through `disableModelInvocation` in the skill's frontmatter.
+- **No duplicate instructions.** AutoLoader does not re-inject skills that are already present in Pi's native inventory unless the user explicitly configures them through AutoLoader's management menu or config file. Each skill is injected at most once, exclusively through `sections.skill_autoloader`.
 
 ## Behavioral differences
 

@@ -2,7 +2,22 @@
 
 All notable changes to Skill AutoLoader are documented in this file.
 
-## [v0.1.0] — 2025-12-20
+## [v0.1.1] — 2025-12-20
+
+### Remediation P1.1–P2.4
+
+- **P1.1**: Pass real Pi context (`contextFiles`, `skills`, `cwd`) from `before_agent_start` to the match-rule evaluator; expanded `NormalizedBuildSystemPromptOptions` type declaration to match Pi 1.10.0 contract; `extractPrompt` uses `event.prompt` (user) / `event.message.content` (custom), never system prompt as user-prompt fallback.
+- **P1.2**: Centralized `validateMatchRule` in `domain/value-objects/match-rule.ts` — rejects missing/invalid `mode`, missing/non-string arrays, empty/whitespace-only strings, and all-empty rules; `config-repository.adapter.ts` and `lifecycle-handler.ts` use the centralized validator; no malformed rule reaches `MatchEvaluator`.
+- **P1.3**: `globToRegex` now supports `*` → `[^/]*`, `**` → `.*`, `?` → `[^/]`, character classes `[...]` / `[^...]` / `[a-z]`; invalid patterns never generate invalid regexes (try/catch).
+- **P1.4**: `readDisableModelInvocation` reads `disable-model-invocation` (hyphens, Pi standard) instead of `disableModelInvocation`; fixture `manual-only/SKILL.md` updated.
+- **P1.5**: Documented AutoLoader's relationship with Pi's native skill inventory: injection only into `sections.skill_autoloader`, no modification of `skills[]`, no duplicate injection, `disabled` ≠ hidden from native inventory.
+- **P1.6**: `SkillConfig` includes `disableModelInvocation?: boolean`; `ManageSkillPolicy.execute` reads existing config, modifies only corresponding fields, preserves everything else; explicit `undefined` deletes match rule.
+- **P1.7**: Match rule editor prefill uses persisted `skills[key]?.matchRule` (not discovery object); current policy preserved on save; centralized validation before persist; cancel = no changes.
+- **P1.8**: Menu operations read current config (`this.config.read()`) just before writing; bulk case changes only `defaultPolicy` preserving individual skills; onboarding `configure`/`defaults` read fresh config before writing onboarding status; cancel = not completed.
+- **P1.10**: Registry `cwd` is no longer frozen at `process.cwd()`; threaded through `discover(cwd?)` from session context (`ctx.cwd`); two sessions with different `cwd` don't share registry.
+- **P2.1**: Skill selector labels include scope/source when names collide; selection recovers object by identity (`Skill` value), not by name lookup.
+- **P2.2**: Code fence size adapts to content (4+ backticks when content contains triple backticks) so nested code blocks never terminate the section prematurely.
+- **P2.4**: Consistent fail-safe handling across `session_start`, `before_agent_start` and commands: corrupt JSON / future version / permission errors do not overwrite config, original file preserved, errors logged and agent start continues.
 
 Initial public release of `pi-skill-autoloader` (MIT). Deterministic agent skill loading and policy management for Pi, Gentle Shell and Gentle Shell GPUI.
 

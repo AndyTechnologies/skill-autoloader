@@ -3,7 +3,7 @@ name: manual-only
 description: Loaded only on explicit request
 scope: user
 source: pi
-disableModelInvocation: true
+disable-model-invocation: true
 ---
 
 # Manual Only

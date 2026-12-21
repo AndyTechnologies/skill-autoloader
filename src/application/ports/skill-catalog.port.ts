@@ -10,6 +10,8 @@ import type { Skill } from "../../domain/entities/skill.ts";
 export interface SkillCatalogPort {
   /**
    * Discover all skills available in the current runtime context.
+   * `cwd` anchors project-relative skill roots; when omitted, the adapter's
+   * configured cwd is used (P1.10: per-session cwd, not frozen process.cwd()).
    */
-  discover(): Promise<readonly Skill[]>;
+  discover(cwd?: string): Promise<readonly Skill[]>;
 }

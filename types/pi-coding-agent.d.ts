@@ -376,9 +376,48 @@ declare module "@earendil-works/pi-coding-agent" {
   /* System prompt                                                         */
   /* ===================================================================== */
 
+  /** Source information attached to registered extension items. */
+  interface SourceInfo {
+    readonly extensionPath: string;
+  }
+
+  /** Pi Skill — part of the real system prompt options contract. */
+  interface PiSkill {
+    readonly name: string;
+    readonly description: string;
+    readonly filePath: string;
+    readonly baseDir: string;
+    readonly sourceInfo: SourceInfo;
+    readonly disableModelInvocation: boolean;
+  }
+
   /** Build system prompt options. */
   interface BuildSystemPromptOptions {
     readonly sections: Record<string, string>;
+    /** Working directory. */
+    readonly cwd?: string;
+    /** Pre-loaded context files. */
+    readonly contextFiles?: ReadonlyArray<{
+      readonly path: string;
+      readonly content: string;
+    }>;
+    /** Pre-loaded skills. */
+    readonly skills?: ReadonlyArray<PiSkill>;
+  }
+
+  /** Mutable, collection-complete prompt options exposed to extensions. */
+  interface NormalizedBuildSystemPromptOptions {
+    /** Mutable prompt sections. */
+    sections: Record<string, string>;
+    /** Working directory. */
+    cwd: string;
+    /** Pre-loaded context files. */
+    contextFiles: Array<{
+      path: string;
+      content: string;
+    }>;
+    /** Pre-loaded skills. */
+    skills: PiSkill[];
   }
 
   /* ===================================================================== */

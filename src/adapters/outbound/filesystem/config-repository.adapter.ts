@@ -15,6 +15,7 @@ import {
 } from "../../../domain/errors/domain-errors.ts";
 import { parseSkillId } from "../../../domain/value-objects/skill-id.ts";
 import type { MatchRule } from "../../../domain/value-objects/match-rule.ts";
+import { validateMatchRule } from "../../../domain/value-objects/match-rule.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { promises as fs } from "node:fs";
 import { join, resolve } from "node:path";
@@ -236,7 +237,7 @@ function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
       );
     }
     if (entry.matchRule !== undefined) {
-      validateMatchRule(entry.matchRule, `skill config for ${key}`);
+      validateMatchRule(entry.matchRule);
     }
     if (
       entry.disableModelInvocation !== undefined &&
@@ -258,30 +259,6 @@ function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
     };
   }
   return skills;
-}
-
-function validateMatchRule(value: unknown, where: string): void {
-  if (!isPlainObject(value)) {
-    throw new CorruptConfigurationError(
-      `${where}: matchRule must be a JSON object`,
-    );
-  }
-  const rule = value as Record<string, unknown>;
-  if (rule.mode !== "any" && rule.mode !== "all") {
-    throw new CorruptConfigurationError(
-      `${where}: matchRule.mode must be "any" or "all"`,
-    );
-  }
-  for (const category of ["promptTerms", "extensions", "pathGlobs"]) {
-    if (
-      (rule as Record<string, unknown>)[category] !== undefined &&
-      !isStringArray((rule as Record<string, unknown>)[category])
-    ) {
-      throw new CorruptConfigurationError(
-        `${where}: matchRule.${category} must be an array of strings`,
-      );
-    }
-  }
 }
 
 function validateOnboarding(value: unknown): AutoLoaderConfig["onboarding"] {
@@ -334,13 +311,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     value !== null &&
     !Array.isArray(value) &&
     Object.getPrototypeOf(value) === Object.prototype
-  );
-}
-
-function isStringArray(value: unknown): value is readonly string[] {
-  return (
-    Array.isArray(value) &&
-    value.every((item): item is string => typeof item === "string")
   );
 }
 

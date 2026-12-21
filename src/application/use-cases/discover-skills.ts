@@ -11,8 +11,8 @@ export class DiscoverSkills {
     private readonly logger: LoggerPort,
   ) {}
 
-  async execute(): Promise<readonly Skill[]> {
-    const skills = await this.catalog.discover();
+  async execute(cwd?: string): Promise<readonly Skill[]> {
+    const skills = await this.catalog.discover(cwd);
     this.logger.debug(`discovered ${skills.length} skills`);
     return skills;
   }

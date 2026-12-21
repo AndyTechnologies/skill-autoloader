@@ -20,6 +20,17 @@ Only verified where tested. The test suite covers:
 
 Every "Verified via tests" claim above is backed by tests in the repository run with `bun test` (89 tests across 17 files, 0 failures). No compatibility claim is made for hosts or integrations not listed in the matrix.
 
+## Relationship with Pi's native skill inventory
+
+Pi maintains a native skill inventory in `systemPromptOptions.skills` (typed `Skill[]` with `disableModelInvocation: boolean`). Pi's `formatSkillsForPrompt` excludes skills with `disableModelInvocation: true` from the native system prompt.
+
+AutoLoader's interaction with this native inventory:
+
+- **AutoLoader injects only into `sections.skill_autoloader`** — never into `skills[]`, never into other sections, never into `systemPrompt` or `forceSystemPrompt`.
+- **AutoLoader does not read, filter, or modify `systemPromptOptions.skills`.** Third-party skills and their `disableModelInvocation` flag are managed entirely by Pi.
+- **`disabled` in AutoLoader** means the skill is not auto-loaded through AutoLoader. It does not remove the skill from Pi's native inventory or affect Pi's handling of `disableModelInvocation`.
+- **No duplicate injection.** AutoLoader does not re-inject a skill that is already present in Pi's native inventory unless the user explicitly configures it through AutoLoader. Each skill's instructions appear at most once in the system prompt.
+
 ## Known limitation
 
 **RDD native review is blocked by a degraded provider.** This is a documented limitation of the MVP, not an implemented feature. It does not affect the compatibility matrix above.

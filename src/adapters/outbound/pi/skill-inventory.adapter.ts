@@ -73,7 +73,7 @@ export class PiSkillInventoryAdapter implements SkillCatalogPort {
     this.piSkills = skills;
   }
 
-  async discover(): Promise<readonly Skill[]> {
+  async discover(_cwd?: string): Promise<readonly Skill[]> {
     this.logger.debug(
       `discovering skills from pi inventory (${this.piSkills.length} records)`,
     );

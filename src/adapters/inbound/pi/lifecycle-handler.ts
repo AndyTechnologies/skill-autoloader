@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { resolve as resolvePath } from "node:path";
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { AutoLoaderConfig } from "../../../application/ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../../../application/ports/config-repository.port.ts";
@@ -15,7 +16,10 @@ import { LoadSkills } from "../../../application/use-cases/load-skills.ts";
 import { ManageSkillPolicy } from "../../../application/use-cases/manage-skill-policy.ts";
 import { ResolveSkills } from "../../../application/use-cases/resolve-skills.ts";
 import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
-import { isEmptyMatchRule } from "../../../domain/value-objects/match-rule.ts";
+import {
+  isEmptyMatchRule,
+  validateMatchRule,
+} from "../../../domain/value-objects/match-rule.ts";
 
 /**
  * Onboarding choices offered when no configuration exists yet (S9).
@@ -102,6 +106,7 @@ export class LifecycleHandler {
           readonly systemPromptOptions?: {
             readonly skills?: readonly unknown[];
             readonly sections?: unknown;
+            readonly contextFiles?: unknown;
           } | null;
         }
       | undefined;
@@ -117,7 +122,17 @@ export class LifecycleHandler {
     // Bind first so `loadSkills` (which calls `injector.inject`) can inject.
     this.injector.bindSections(sections);
 
-    const resolved = await this.resolveSkills.execute();
+    let resolved: readonly ResolvedSkill[] = [];
+    try {
+      // P2.4: configuration errors (corrupt JSON, future version, etc.) must
+      // not fail the agent start. Log and continue with no skills selected.
+      resolved = await this.resolveSkills.execute(undefined, ctx?.cwd);
+    } catch (err) {
+      this.logger.error(
+        "before_agent_start: skill resolution failed; continuing without skills",
+        err,
+      );
+    }
     const matchContext = this.extractMatchContext(e, ctx);
     const selected = resolved
       .filter((resolution) => this.isSelected(resolution, matchContext))
@@ -195,8 +210,14 @@ export class LifecycleHandler {
         break;
       }
       case "defaults": {
-        const skills = await this.discoverSkills.execute();
-        const next: AutoLoaderConfig = { ...cfg, skills: { ...cfg.skills } };
+        const skills = await this.discoverSkills.execute(ctx.cwd);
+        // P1.8: read current config just before writing to avoid overwriting
+        // concurrent changes. Only add new skills; preserve existing ones.
+        const currentCfg = await this.config.read();
+        const next: AutoLoaderConfig = {
+          ...currentCfg,
+          skills: { ...currentCfg.skills },
+        };
         for (const skill of skills) {
           const key = skillIdToString(skill.identity);
           if (next.skills[key] === undefined) {
@@ -260,7 +281,7 @@ export class LifecycleHandler {
     const interaction = this.uiFor(ctx);
     switch (choice) {
       case "view": {
-        const skills = await this.discoverSkills.execute();
+        const skills = await this.discoverSkills.execute(ctx.cwd);
         interaction.notify({
           message: `skill-autoloader: ${skills.length} skill(s) discovered`,
           kind: "info",
@@ -274,7 +295,7 @@ export class LifecycleHandler {
         if (term === null) {
           return;
         }
-        const skills = await this.discoverSkills.execute();
+        const skills = await this.discoverSkills.execute(ctx.cwd);
         const filtered = skills.filter((s) =>
           s.name.toLowerCase().includes(term.toLowerCase()),
         );
@@ -285,7 +306,7 @@ export class LifecycleHandler {
         break;
       }
       case "details": {
-        const skills = await this.discoverSkills.execute();
+        const skills = await this.discoverSkills.execute(ctx.cwd);
         const skill = await this.selectSkill(ctx, skills);
         if (!skill) {
           return;
@@ -297,7 +318,7 @@ export class LifecycleHandler {
         break;
       }
       case "policy": {
-        const skills = await this.discoverSkills.execute();
+        const skills = await this.discoverSkills.execute(ctx.cwd);
         const skill = await this.selectSkill(ctx, skills);
         if (!skill) {
           return;
@@ -314,12 +335,17 @@ export class LifecycleHandler {
         break;
       }
       case "match": {
-        const skills = await this.discoverSkills.execute();
+        const skills = await this.discoverSkills.execute(ctx.cwd);
         const skill = await this.selectSkill(ctx, skills);
         if (!skill) {
           return;
         }
-        const current = JSON.stringify(skill.matchRule ?? null, null, 2);
+        // P1.7: use the persisted match rule as the editor prefill, not the
+        // discovery object's matchRule (which may be stale or absent).
+        const currentCfg = await this.config.read();
+        const key = skillIdToString(skill.identity);
+        const persistedRule = currentCfg.skills[key]?.matchRule;
+        const current = JSON.stringify(persistedRule ?? null, null, 2);
         const edited = await interaction.editor({
           prompt: "Match rule (JSON):",
           defaultValue: current,
@@ -338,7 +364,10 @@ export class LifecycleHandler {
           });
           return;
         }
-        if (!isValidMatchRule(rule)) {
+        // P1.2: use centralized validation — throws on malformed rules.
+        try {
+          validateMatchRule(rule);
+        } catch {
           interaction.notify({
             message:
               "skill-autoloader: invalid match rule shape — previous config unchanged",
@@ -346,8 +375,7 @@ export class LifecycleHandler {
           });
           return;
         }
-        const currentCfg = await this.config.read();
-        const key = skillIdToString(skill.identity);
+        // Keep the current policy when saving the match rule (P1.6).
         const configuredPolicy =
           currentCfg.skills[key]?.policy ?? currentCfg.defaultPolicy;
         await this.manageSkillPolicy.execute(
@@ -366,7 +394,14 @@ export class LifecycleHandler {
         if (!policy) {
           return;
         }
-        const next: AutoLoaderConfig = { ...cfg, defaultPolicy: policy };
+        // P1.8: read current config just before writing, so concurrent
+        // changes are not lost. Only defaultPolicy changes; individual skills
+        // are preserved.
+        const currentCfg = await this.config.read();
+        const next: AutoLoaderConfig = {
+          ...currentCfg,
+          defaultPolicy: policy,
+        };
         await this.config.write(next);
         interaction.notify({
           message: `skill-autoloader: default policy set to ${policy}`,
@@ -413,19 +448,26 @@ export class LifecycleHandler {
           readonly message?: unknown;
           readonly systemPromptOptions?: {
             readonly sections?: Record<string, string> | null;
+            readonly contextFiles?: ReadonlyArray<{
+              readonly path: string;
+              readonly content: string;
+            }> | null;
           } | null;
         }
       | undefined;
 
     const prompt = this.extractPrompt(e ?? {});
-    const sections = e?.systemPromptOptions?.sections;
-    const contextRoot = ctx?.cwd;
-    // The real Pi `before_agent_start` contract carries no file lists on the
-    // event (`referencedFiles` / `contextFilePaths` do not exist). Context
-    // paths are anchored at the working directory when system prompt options
-    // are present; nothing else references files on this event.
-    const contextFilePaths =
-      sections !== undefined && contextRoot !== undefined ? [contextRoot] : [];
+    const contextRoot = ctx?.cwd ?? "";
+    const contextFiles = e?.systemPromptOptions?.contextFiles ?? [];
+    // `contextFilePaths`: paths from `systemPromptOptions.contextFiles`,
+    // normalized to absolute paths relative to the effective cwd. Pi does not
+    // provide a referenced-files list on `before_agent_start`, so
+    // `referencedFiles` is always empty here (P1.1).
+    const contextFilePaths: string[] = [];
+    for (const cf of contextFiles) {
+      const resolved = resolvePath(cf.path, contextRoot);
+      contextFilePaths.push(resolved);
+    }
     return {
       prompt,
       referencedFiles: [],
@@ -513,11 +555,21 @@ export class LifecycleHandler {
       });
       return null;
     }
+    // P2.1: when skill names collide, include scope/source in the label so
+    // each entry is unique. The value is the full Skill object (recovered by
+    // identity, not by name lookup), so the selection is unambiguous.
+    const nameCounts = new Map<string, number>();
+    for (const skill of skills) {
+      nameCounts.set(skill.name, (nameCounts.get(skill.name) ?? 0) + 1);
+    }
     const chosen = await interaction.select<Skill>({
-      items: skills.map((skill) => ({
-        label: skill.identity.name,
-        value: skill,
-      })),
+      items: skills.map((skill) => {
+        const label =
+          nameCounts.get(skill.name)! > 1
+            ? `${skill.name} [${skill.identity.scope}:${skill.identity.source}]`
+            : skill.name;
+        return { label, value: skill };
+      }),
       prompt: "Select a skill:",
     });
     return chosen ?? null;
@@ -543,38 +595,7 @@ export class LifecycleHandler {
 }
 
 /**
- * Validate a parsed match rule value without throwing on the config. Returns
- * false for anything that is not a well-formed `MatchRule` (S6).
+ * P1.2: match-rule validation is centralized in
+ * `domain/value-objects/match-rule.ts` (`validateMatchRule`). No local
+ * duplicate is kept here.
  */
-function isValidMatchRule(rule: unknown): rule is MatchRule {
-  if (!isPlainObject(rule)) {
-    return false;
-  }
-  const record = rule as Record<string, unknown>;
-  if (record.mode !== "any" && record.mode !== "all") {
-    return false;
-  }
-  for (const category of ["promptTerms", "extensions", "pathGlobs"]) {
-    const value = record[category];
-    if (value !== undefined && !isStringArray(value)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.getPrototypeOf(value) === Object.prototype
-  );
-}
-
-function isStringArray(value: unknown): value is readonly string[] {
-  return (
-    Array.isArray(value) &&
-    value.every((item): item is string => typeof item === "string")
-  );
-}

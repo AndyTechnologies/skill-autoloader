@@ -9,6 +9,7 @@ export interface SkillConfig {
   readonly identity: string; // canonical `name:scope:source`
   readonly policy: ActivationPolicy;
   readonly matchRule?: MatchRule;
+  readonly disableModelInvocation?: boolean;
 }
 
 /**

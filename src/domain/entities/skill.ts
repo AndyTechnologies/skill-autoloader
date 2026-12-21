@@ -28,4 +28,5 @@ export interface Skill {
   readonly skillMdPath: string;
   readonly policy: ActivationPolicy;
   readonly matchRule?: MatchRule;
+  readonly disableModelInvocation?: boolean;
 }
