@@ -23,13 +23,13 @@ import type { AutoLoaderConfig } from "../../../src/application/ports/config-rep
 let agentDir = "";
 let previousAgentDir: string | undefined = undefined;
 
-beforeAll(async () => {
+beforeEach(async () => {
   previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   agentDir = await mkdtemp(join(tmpdir(), "skill-autoloader-config-"));
   process.env.PI_CODING_AGENT_DIR = agentDir;
 });
 
-afterAll(async () => {
+afterEach(async () => {
   if (previousAgentDir === undefined) {
     delete process.env.PI_CODING_AGENT_DIR;
   } else {

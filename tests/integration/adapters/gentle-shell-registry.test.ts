@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   mkdir,
   mkdtemp,
@@ -9,8 +9,11 @@ import {
   stat,
   readFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { GentleShellRegistryAdapter } from "../../../src/adapters/outbound/gentle-shell/registry.adapter.ts";
+import { tmpdir, homedir } from "node:os";
+import {
+  GentleShellRegistryAdapter,
+  userSkillDirs,
+} from "../../../src/adapters/outbound/gentle-shell/registry.adapter.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
 
 const logger: LoggerPort = {
@@ -205,5 +208,106 @@ describe("GentleShellRegistryAdapter", () => {
     } finally {
       await rm(iso, { recursive: true, force: true });
     }
+  });
+
+  describe("userSkillDirs()", () => {
+    it("returns every Gentle Shell user root, including CODEX_HOME when set", () => {
+      const home = homedir();
+      const dirs = userSkillDirs();
+      const expected = [
+        join(home, ".agents", "skills"),
+        join(home, ".config", "opencode", "skills"),
+        join(home, ".claude", "skills"),
+        join(home, ".pi", "agent", "skills"),
+        join(home, ".config", "agents", "skills"),
+        join(home, ".kimi-code", "skills"),
+        join(home, ".kimi", "skills"),
+        join(home, ".config", "kilo", "skills"),
+        join(home, ".gemini", "skills"),
+        join(home, ".cursor", "skills"),
+        join(home, ".copilot", "skills"),
+        join(home, ".codeium", "windsurf", "skills"),
+        join(home, ".qwen", "skills"),
+        join(home, ".kiro", "skills"),
+        join(home, ".openclaw", "skills"),
+        join(home, ".hermes", "skills"),
+        join(home, ".trae", "skills"),
+      ];
+      for (const dir of expected) {
+        expect(dirs).toContain(dir);
+      }
+      const codexHome = process.env.CODEX_HOME;
+      if (codexHome) {
+        expect(dirs).toContain(resolve(codexHome, "skills"));
+      }
+    });
+  });
+
+  describe("parseRegistryTable()", () => {
+    it("unescapes escaped pipes inside cells instead of misaligning columns", async () => {
+      const rows = `| Skill | Trigger / description | Scope | Path |
+| --- | --- | --- | --- |
+| \`weird-name\` | description with \\| pipe | user | {{ROOT}}/skills/weird\\|name/SKILL.md |
+| \`plain\` | plain description | user | {{ROOT}}/skills/plain/SKILL.md |
+`;
+      const iso = await setupIso(rows);
+      try {
+        // The unescaped path contains a literal "|" in a directory name.
+        await mkdir(join(iso, "skills", "weird|name"), { recursive: true });
+        await writeFile(
+          join(iso, "skills", "weird|name", "SKILL.md"),
+          "# weird",
+          "utf8",
+        );
+        await writeSkillFile(iso, "plain", "# plain");
+
+        const adapter = new GentleShellRegistryAdapter(
+          logger,
+          () => false,
+          iso,
+        );
+        const skills = await adapter.discover();
+        expect(skills.map((s) => s.name).sort()).toEqual([
+          "plain",
+          "weird-name",
+        ]);
+
+        const weird = skills.find((s) => s.name === "weird-name");
+        expect(weird).toBeDefined();
+        expect(weird!.description).toBe("description with | pipe");
+        expect(weird!.skillMdPath).toBe(
+          join(iso, "skills", "weird|name", "SKILL.md"),
+        );
+      } finally {
+        await rm(iso, { recursive: true, force: true });
+      }
+    });
+
+    it("skips rows with fewer than 4 cells without throwing", async () => {
+      const rows = `| Skill | Trigger / description | Scope | Path |
+| --- | --- | --- | --- |
+| too few cells |
+| \`ok\` | ok | user | {{ROOT}}/skills/ok/SKILL.md |
+| \`empty-description\` | | user | {{ROOT}}/skills/empty-description/SKILL.md |
+`;
+      const iso = await setupIso(rows);
+      try {
+        await writeSkillFile(iso, "ok", "# ok");
+        await writeSkillFile(iso, "empty-description", "# empty");
+
+        const adapter = new GentleShellRegistryAdapter(
+          logger,
+          () => false,
+          iso,
+        );
+        const skills = await adapter.discover();
+        expect(skills.map((s) => s.name).sort()).toEqual([
+          "empty-description",
+          "ok",
+        ]);
+      } finally {
+        await rm(iso, { recursive: true, force: true });
+      }
+    });
   });
 });

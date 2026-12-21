@@ -8,14 +8,16 @@ import { InitializeConfiguration } from "../../../src/application/use-cases/init
 import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
 import { initialAutoLoaderConfig } from "../../../src/domain/value-objects/autoloader-config.ts";
 import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
+import type {
+  ExtensionContext,
+  ExtensionUIContext,
+} from "@earendil-works/pi-coding-agent";
 import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
-import type { ConfigRepositoryPort } from "../../../src/application/ports/config-repository.port.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
 import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
 import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
 import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 let agentDir = "";
 let previousAgentDir: string | undefined = undefined;
@@ -32,9 +34,6 @@ class FakeCatalog implements SkillCatalogPort {
   async discover(): Promise<readonly Skill[]> {
     return [];
   }
-  async execute(): Promise<readonly Skill[]> {
-    return [];
-  }
 }
 
 class FakeResolveSkills {
@@ -44,13 +43,24 @@ class FakeResolveSkills {
 }
 
 class FakeLoadSkills {
-  async execute(): Promise<readonly LoadedSkill[]> {
+  async execute(
+    _skills: readonly Skill[],
+    _reasonFor: (skill: Skill) => string,
+  ): Promise<readonly LoadedSkill[]> {
     return [];
   }
 }
 
 class FakeManageSkillPolicy {
-  async execute(): Promise<void> {
+  async execute(
+    _identity: {
+      readonly name: string;
+      readonly scope: string;
+      readonly source: string;
+    },
+    _policy: "always" | "match" | "optional" | "disabled",
+    _matchRule?: unknown,
+  ): Promise<void> {
     return;
   }
 }
@@ -75,7 +85,9 @@ afterAll(async () => {
   await rm(agentDir, { recursive: true, force: true }).catch(() => {});
 });
 
-function handlerWith(interaction: InteractionPort): LifecycleHandler {
+function handlerWith(
+  createInteraction: (ctx: ExtensionContext) => InteractionPort,
+): LifecycleHandler {
   return new LifecycleHandler(
     { trusted: false },
     new InitializeConfiguration(new FilesystemConfigRepository(), logger),
@@ -84,8 +96,8 @@ function handlerWith(interaction: InteractionPort): LifecycleHandler {
     new FakeLoadSkills(),
     new FakeManageSkillPolicy(),
     { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+    createInteraction,
     new MatchEvaluator(),
-    interaction,
     new FilesystemConfigRepository(),
     logger,
   );
@@ -113,43 +125,55 @@ async function withInteractiveHost(
   }
 }
 
+function rpcCtx(ui: unknown): ExtensionContext {
+  return {
+    mode: "rpc",
+    hasUI: true,
+    ui,
+    cwd: "/",
+    isProjectTrusted: () => false,
+  } as unknown as ExtensionContext;
+}
+
+function silentUi(): ExtensionUIContext {
+  return {
+    select: async () => undefined,
+    confirm: async () => false,
+    input: async () => undefined,
+    editor: async () => undefined,
+    notify: () => {},
+  } as unknown as ExtensionUIContext;
+}
+
 describe("gpui-rpc contract", () => {
   it("maps select/confirm/input/editor/notify to the host dialogs", async () => {
     const dialogs: string[] = [];
     const ui = {
-      select: async () => {
+      select: async (_title: string, options: string[]) => {
         dialogs.push("select");
-        return "chosen";
+        return options[0];
       },
-      confirm: async () => {
+      confirm: async (_title: string, _message: string) => {
         dialogs.push("confirm");
         return true;
       },
-      input: async () => {
+      input: async (_title: string, _placeholder?: string) => {
         dialogs.push("input");
         return "text";
       },
-      editor: async () => {
+      editor: async (_title: string, _prefill?: string) => {
         dialogs.push("editor");
         return "json";
       },
-      notify: (options: { message: string }) => {
+      notify: (_message: string, _type?: "info" | "warning" | "error") => {
         dialogs.push("notify");
       },
-    };
-    const port = new PiUiAdapter(
-      ui as unknown as {
-        select: unknown;
-        confirm: unknown;
-        input: unknown;
-        editor: unknown;
-        notify: unknown;
-      },
-    );
+    } as unknown as ExtensionUIContext;
 
+    const port = new PiUiAdapter(ui);
     expect(
       await port.select({ items: [{ label: "a", value: "a" }], prompt: "p" }),
-    ).toBe("chosen");
+    ).toBe("a");
     expect(await port.confirm({ prompt: "p" })).toBe(true);
     expect(await port.input({ prompt: "p" })).toBe("text");
     expect(await port.editor({ prompt: "p" })).toBe("json");
@@ -158,22 +182,7 @@ describe("gpui-rpc contract", () => {
   });
 
   it("treats cancelled dialogs as null or false", async () => {
-    const ui = {
-      select: async () => null,
-      confirm: async () => false,
-      input: async () => null,
-      editor: async () => null,
-      notify: () => {},
-    };
-    const port = new PiUiAdapter(
-      ui as unknown as {
-        select: unknown;
-        confirm: unknown;
-        input: unknown;
-        editor: unknown;
-        notify: unknown;
-      },
-    );
+    const port = new PiUiAdapter(silentUi());
 
     expect(await port.select({ items: [], prompt: "p" })).toBe(null);
     expect(await port.confirm({ prompt: "p" })).toBe(false);
@@ -196,16 +205,8 @@ describe("gpui-rpc contract", () => {
         throw new Error("dialog crashed");
       },
       notify: () => {},
-    };
-    const port = new PiUiAdapter(
-      ui as unknown as {
-        select: unknown;
-        confirm: unknown;
-        input: unknown;
-        editor: unknown;
-        notify: unknown;
-      },
-    );
+    } as unknown as ExtensionUIContext;
+    const port = new PiUiAdapter(ui);
 
     expect(await port.select({ items: [], prompt: "p" })).toBe(null);
     expect(await port.confirm({ prompt: "p" })).toBe(false);
@@ -214,57 +215,42 @@ describe("gpui-rpc contract", () => {
   });
 
   it("awaits slow dialogs instead of imposing its own timeout", async () => {
-    let resolveSelect!: (value: unknown) => void;
+    let resolveSelect!: (value: string) => void;
     const ui = {
       select: async () =>
-        new Promise((resolve) => {
+        new Promise<string | undefined>((resolve) => {
           resolveSelect = resolve;
         }),
       confirm: async () => false,
-      input: async () => null,
-      editor: async () => null,
+      input: async () => undefined,
+      editor: async () => undefined,
       notify: () => {},
-    };
-    const port = new PiUiAdapter(
-      ui as unknown as {
-        select: unknown;
-        confirm: unknown;
-        input: unknown;
-        editor: unknown;
-        notify: unknown;
-      },
-    );
+    } as unknown as ExtensionUIContext;
+    const port = new PiUiAdapter(ui);
 
     const promise = port.select({
       items: [{ label: "a", value: "a" }],
       prompt: "p",
     });
-    setTimeout(() => resolveSelect("late"), 50);
-    await expect(promise).resolves.toBe("late");
+    setTimeout(() => resolveSelect("a"), 50);
+    await expect(promise).resolves.toBe("a");
   });
 
   it("offers onboarding in rpc only when GENTLE_SHELL_INTERACTIVE_HOST=1", async () => {
-    const makeInteraction = () =>
-      ({
-        select: async () => null,
-        confirm: async () => false,
-        input: async () => null,
-        editor: async () => null,
-        notify: () => {},
-      }) as InteractionPort;
-
     await withInteractiveHost("1", async () => {
       const selectCalls: number[] = [];
-      const interaction = makeInteraction();
-      interaction.select = async () => {
-        selectCalls.push(1);
-        return null;
-      };
-      const handler = handlerWith(interaction);
-      await handler.handleSessionStart({
-        isProjectTrusted: () => false,
-        host: "rpc",
-      } as unknown as ExtensionContext);
+      const ui = {
+        select: async () => {
+          selectCalls.push(1);
+          return undefined;
+        },
+        confirm: async () => false,
+        input: async () => undefined,
+        editor: async () => undefined,
+        notify: () => {},
+      } as unknown as ExtensionUIContext;
+      const handler = handlerWith(() => new PiUiAdapter(ui));
+      await handler.handleSessionStart(rpcCtx(ui));
       expect(selectCalls).toEqual([1]);
       expect(await new FilesystemConfigRepository().read()).toEqual(
         initialAutoLoaderConfig(),
@@ -273,17 +259,22 @@ describe("gpui-rpc contract", () => {
 
     await withInteractiveHost(undefined, async () => {
       const selectCalls: number[] = [];
-      const interaction = makeInteraction();
-      interaction.select = async () => {
-        selectCalls.push(1);
-        return null;
-      };
-      const handler = handlerWith(interaction);
-      await handler.handleSessionStart({
-        isProjectTrusted: () => false,
-        host: "rpc",
-      } as unknown as ExtensionContext);
+      const ui = {
+        select: async () => {
+          selectCalls.push(1);
+          return undefined;
+        },
+        confirm: async () => false,
+        input: async () => undefined,
+        editor: async () => undefined,
+        notify: () => {},
+      } as unknown as ExtensionUIContext;
+      const handler = handlerWith(() => new PiUiAdapter(ui));
+      await handler.handleSessionStart(rpcCtx(ui));
       expect(selectCalls).toEqual([]);
+      expect(await new FilesystemConfigRepository().read()).toEqual(
+        initialAutoLoaderConfig(),
+      );
     });
   });
 
@@ -297,14 +288,7 @@ describe("gpui-rpc contract", () => {
           return () => {};
         },
       },
-    ) as unknown as {
-      select: unknown;
-      confirm: unknown;
-      input: unknown;
-      editor: unknown;
-      notify: unknown;
-      custom: unknown;
-    };
+    ) as unknown as ExtensionUIContext;
 
     const port = new PiUiAdapter(ui);
     await port.select({ items: [], prompt: "p" });

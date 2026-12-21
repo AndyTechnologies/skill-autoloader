@@ -50,6 +50,9 @@ jobs:
       - name: Package check
         run: bun run package:check
 
+      - name: Package smoke test (Node.js)
+        run: node scripts/node-smoke-test.mjs
+
   workflow-lint:
     name: Lint workflow files
     runs-on: ubuntu-latest

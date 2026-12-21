@@ -37,8 +37,10 @@ type ManagementChoice =
  * discover → resolve → match-evaluate → load → inject. `handleSessionShutdown`
  * is a no-op: this composition holds no closable resources (S11).
  *
- * All UI goes through `InteractionPort` (ctx.ui primitives only). On error an
- * operation is treated as cancelled and never throws.
+ * All UI goes through `InteractionPort` (ctx.ui primitives only). The port is
+ * built from `ctx.ui` on every invocation (`createInteraction`), never from a
+ * stored `pi.ui` (which does not exist on the real `ExtensionAPI`). On error
+ * an operation is treated as cancelled and never throws.
  */
 export class LifecycleHandler {
   private readonly matchEvaluator: MatchEvaluator;
@@ -52,8 +54,10 @@ export class LifecycleHandler {
     private readonly loadSkills: LoadSkills,
     private readonly manageSkillPolicy: ManageSkillPolicy,
     private readonly injector: PromptInjectorPort,
+    private readonly createInteraction: (
+      ctx: ExtensionContext,
+    ) => InteractionPort,
     matchEvaluator: MatchEvaluator,
-    private readonly interaction: InteractionPort,
     private readonly config: ConfigRepositoryPort,
     private readonly logger: LoggerPort,
   ) {
@@ -66,22 +70,33 @@ export class LifecycleHandler {
     return this.projectTrust;
   }
 
+  /** Builds an `InteractionPort` from the `ctx.ui` of the current invocation. */
+  private uiFor(ctx: ExtensionContext): InteractionPort {
+    return this.createInteraction(ctx);
+  }
+
   async handleSessionStart(ctx: ExtensionContext): Promise<void> {
-    const c = ctx as unknown as
-      | {
-          readonly isProjectTrusted?: () => boolean;
-        }
-      | undefined;
-    this.projectTrust =
-      typeof c?.isProjectTrusted === "function" ? c.isProjectTrusted() : false;
+    this.projectTrust = ctx.isProjectTrusted();
     this.projectTrustBox.trusted = this.projectTrust;
     this.logger.debug("session_start: project trust =", this.projectTrust);
 
-    await this.initializeConfiguration.execute();
+    try {
+      await this.initializeConfiguration.execute();
+    } catch (err) {
+      // Un error de configuración no debe detener el ciclo de vida de Pi:
+      // se loggedura y se continúa con el resto del arranque.
+      this.logger.error(
+        "session_start: configuration initialization failed; continuing",
+        err,
+      );
+    }
     await this.maybeOnboard(ctx);
   }
 
-  async handleBeforeAgentStart(event: unknown): Promise<void> {
+  async handleBeforeAgentStart(
+    event: unknown,
+    ctx?: ExtensionContext,
+  ): Promise<void> {
     const e = event as unknown as
       | {
           readonly systemPromptOptions?: {
@@ -103,7 +118,7 @@ export class LifecycleHandler {
     this.injector.bindSections(sections);
 
     const resolved = await this.resolveSkills.execute();
-    const matchContext = this.extractMatchContext(e);
+    const matchContext = this.extractMatchContext(e, ctx);
     const selected = resolved
       .filter((resolution) => this.isSelected(resolution, matchContext))
       .map((resolution) => resolution.skill);
@@ -121,13 +136,10 @@ export class LifecycleHandler {
     // No closable resources (no watchers, servers, processes, timers). No-op (S11).
   }
 
-  /**
-   * Re-open onboarding from `/skill-autoloader setup`, regardless of whether
-   * onboarding was previously completed or dismissed (S9).
-   */
   async handleSetup(ctx: ExtensionContext): Promise<void> {
+    const interaction = this.uiFor(ctx);
     if (!this.isInteractiveHost(ctx)) {
-      this.interaction.notify({
+      interaction.notify({
         message:
           "skill-autoloader: setup is only available in interactive hosts (tui, or rpc with GENTLE_SHELL_INTERACTIVE_HOST=1)",
         kind: "warn",
@@ -156,7 +168,8 @@ export class LifecycleHandler {
     ctx: ExtensionContext,
     forced: boolean,
   ): Promise<void> {
-    const choice = await this.interaction.select<OnboardingChoice>({
+    const interaction = this.uiFor(ctx);
+    const choice = await interaction.select<OnboardingChoice>({
       items: [
         { label: "Configure skills", value: "configure" },
         { label: "Use recommended defaults", value: "defaults" },
@@ -174,8 +187,9 @@ export class LifecycleHandler {
     switch (choice) {
       case "configure": {
         await this.openManagementMenu(ctx, cfg);
+        const current = await this.config.read();
         await this.config.write({
-          ...cfg,
+          ...current,
           onboarding: { completed: true, dismissed: false },
         });
         break;
@@ -191,8 +205,9 @@ export class LifecycleHandler {
         }
         await this.config.write(next);
         await this.openManagementMenu(ctx, next);
+        const current = await this.config.read();
         await this.config.write({
-          ...next,
+          ...current,
           onboarding: { completed: true, dismissed: false },
         });
         break;
@@ -216,8 +231,9 @@ export class LifecycleHandler {
     ctx: ExtensionContext,
     cfg: AutoLoaderConfig,
   ): Promise<void> {
+    const interaction = this.uiFor(ctx);
     for (;;) {
-      const choice = await this.interaction.select<ManagementChoice>({
+      const choice = await interaction.select<ManagementChoice>({
         items: [
           { label: "View skills", value: "view" },
           { label: "Search skills", value: "search" },
@@ -241,17 +257,18 @@ export class LifecycleHandler {
     cfg: AutoLoaderConfig,
     choice: Exclude<ManagementChoice, "done">,
   ): Promise<void> {
+    const interaction = this.uiFor(ctx);
     switch (choice) {
       case "view": {
         const skills = await this.discoverSkills.execute();
-        this.interaction.notify({
+        interaction.notify({
           message: `skill-autoloader: ${skills.length} skill(s) discovered`,
           kind: "info",
         });
         break;
       }
       case "search": {
-        const term = await this.interaction.input({
+        const term = await interaction.input({
           prompt: "Search skills by name:",
         });
         if (term === null) {
@@ -261,7 +278,7 @@ export class LifecycleHandler {
         const filtered = skills.filter((s) =>
           s.name.toLowerCase().includes(term.toLowerCase()),
         );
-        this.interaction.notify({
+        interaction.notify({
           message: `skill-autoloader: ${filtered.length} skill(s) match "${term}"`,
           kind: "info",
         });
@@ -273,7 +290,7 @@ export class LifecycleHandler {
         if (!skill) {
           return;
         }
-        this.interaction.notify({
+        interaction.notify({
           message: `skill-autoloader: ${skill.name} — ${skill.description ?? ""} [${skill.origin}] ${skill.skillMdPath}`,
           kind: "info",
         });
@@ -290,7 +307,7 @@ export class LifecycleHandler {
           return;
         }
         await this.manageSkillPolicy.execute(skill.identity, policy);
-        this.interaction.notify({
+        interaction.notify({
           message: `skill-autoloader: ${skill.name} → ${policy}`,
           kind: "info",
         });
@@ -303,7 +320,7 @@ export class LifecycleHandler {
           return;
         }
         const current = JSON.stringify(skill.matchRule ?? null, null, 2);
-        const edited = await this.interaction.editor({
+        const edited = await interaction.editor({
           prompt: "Match rule (JSON):",
           defaultValue: current,
         });
@@ -314,7 +331,7 @@ export class LifecycleHandler {
         try {
           rule = JSON.parse(edited);
         } catch {
-          this.interaction.notify({
+          interaction.notify({
             message:
               "skill-autoloader: invalid match rule JSON — previous config unchanged",
             kind: "error",
@@ -322,19 +339,23 @@ export class LifecycleHandler {
           return;
         }
         if (!isValidMatchRule(rule)) {
-          this.interaction.notify({
+          interaction.notify({
             message:
               "skill-autoloader: invalid match rule shape — previous config unchanged",
             kind: "error",
           });
           return;
         }
+        const currentCfg = await this.config.read();
+        const key = skillIdToString(skill.identity);
+        const configuredPolicy =
+          currentCfg.skills[key]?.policy ?? currentCfg.defaultPolicy;
         await this.manageSkillPolicy.execute(
           skill.identity,
-          skill.policy,
+          configuredPolicy,
           rule as MatchRule,
         );
-        this.interaction.notify({
+        interaction.notify({
           message: `skill-autoloader: match rule updated for ${skill.name}`,
           kind: "info",
         });
@@ -347,7 +368,7 @@ export class LifecycleHandler {
         }
         const next: AutoLoaderConfig = { ...cfg, defaultPolicy: policy };
         await this.config.write(next);
-        this.interaction.notify({
+        interaction.notify({
           message: `skill-autoloader: default policy set to ${policy}`,
           kind: "info",
         });
@@ -381,34 +402,102 @@ export class LifecycleHandler {
     return false;
   }
 
-  private extractMatchContext(event: unknown): MatchContext {
+  private extractMatchContext(
+    event: unknown,
+    ctx?: ExtensionContext,
+  ): MatchContext {
     const e = event as unknown as
       | {
           readonly prompt?: unknown;
-          readonly referencedFiles?: unknown;
-          readonly contextFilePaths?: unknown;
+          readonly messageType?: unknown;
+          readonly message?: unknown;
+          readonly systemPromptOptions?: {
+            readonly sections?: Record<string, string> | null;
+          } | null;
         }
       | undefined;
-    const strings = (value: unknown): readonly string[] =>
-      Array.isArray(value)
-        ? value.filter((v): v is string => typeof v === "string")
-        : [];
+
+    const prompt = this.extractPrompt(e ?? {});
+    const sections = e?.systemPromptOptions?.sections;
+    const contextRoot = ctx?.cwd;
+    // The real Pi `before_agent_start` contract carries no file lists on the
+    // event (`referencedFiles` / `contextFilePaths` do not exist). Context
+    // paths are anchored at the working directory when system prompt options
+    // are present; nothing else references files on this event.
+    const contextFilePaths =
+      sections !== undefined && contextRoot !== undefined ? [contextRoot] : [];
     return {
-      prompt: typeof e?.prompt === "string" ? e.prompt : "",
-      referencedFiles: strings(e?.referencedFiles),
-      contextFilePaths: strings(e?.contextFilePaths),
+      prompt,
+      referencedFiles: [],
+      contextFilePaths,
     };
   }
 
+  /**
+   * Reads the prompt text from the real Pi event shape: `prompt` for user
+   * events, `message` content for custom events, otherwise the system prompt
+   * options content. Never relies on properties outside the contract.
+   */
+  private extractPrompt(event: {
+    readonly prompt?: unknown;
+    readonly message?: unknown;
+    readonly messageType?: unknown;
+    readonly systemPromptOptions?: {
+      readonly sections?: Record<string, string> | null;
+    } | null;
+  }): string {
+    if (typeof event.prompt === "string") {
+      return event.prompt;
+    }
+    // Custom events (`messageType: "custom"`) carry the message that started
+    // the run.
+    const message = event.message;
+    if (typeof message === "string") {
+      return message;
+    }
+    if (
+      message !== null &&
+      typeof message === "object" &&
+      "content" in message
+    ) {
+      const content = (message as { readonly content: unknown }).content;
+      if (typeof content === "string") {
+        return content;
+      }
+      if (Array.isArray(content)) {
+        return content
+          .filter(
+            (
+              block,
+            ): block is { readonly type: "text"; readonly text: string } =>
+              block !== null &&
+              typeof block === "object" &&
+              (block as { readonly type?: unknown }).type === "text" &&
+              typeof (block as { readonly text?: unknown }).text === "string",
+          )
+          .map((block) => block.text)
+          .join("\n");
+      }
+    }
+    // Fall back to the rendered system prompt options content.
+    const sections = event.systemPromptOptions?.sections;
+    if (sections !== null && typeof sections === "object") {
+      return Object.values(sections).join("\n");
+    }
+    return "";
+  }
+
   private isInteractiveHost(ctx: ExtensionContext): boolean {
-    const c = ctx as unknown as { readonly host?: string } | undefined;
-    const host = c?.host;
-    if (host === "tui") {
+    if (!ctx.hasUI) {
+      return false;
+    }
+    if (ctx.mode === "tui") {
       return true;
     }
-    if (host === "rpc") {
+    if (ctx.mode === "rpc") {
       return process.env.GENTLE_SHELL_INTERACTIVE_HOST === "1";
     }
+    // "json" and "print" modes have no interactive UI: never open dialogs.
     return false;
   }
 
@@ -416,14 +505,15 @@ export class LifecycleHandler {
     ctx: ExtensionContext,
     skills: readonly Skill[],
   ): Promise<Skill | null> {
+    const interaction = this.uiFor(ctx);
     if (skills.length === 0) {
-      this.interaction.notify({
+      interaction.notify({
         message: "skill-autoloader: no skills available",
         kind: "warn",
       });
       return null;
     }
-    const chosen = await this.interaction.select<Skill>({
+    const chosen = await interaction.select<Skill>({
       items: skills.map((skill) => ({
         label: skill.identity.name,
         value: skill,
@@ -436,7 +526,8 @@ export class LifecycleHandler {
   private async selectActivationPolicy(
     ctx: ExtensionContext,
   ): Promise<"always" | "match" | "optional" | "disabled" | null> {
-    const chosen = await this.interaction.select<
+    const interaction = this.uiFor(ctx);
+    const chosen = await interaction.select<
       "always" | "match" | "optional" | "disabled"
     >({
       items: [

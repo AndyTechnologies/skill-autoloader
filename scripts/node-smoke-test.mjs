@@ -71,6 +71,72 @@ if (required) {
   }
 }
 
+// 4. Entry point loadability (specification 7.1).
+// Verify the Pi extension entry point declared in package.json exists under
+// plain Node.js and exposes a default function
+// (ExtensionFactory = (pi: ExtensionAPI) => void | Promise<void>).
+// Node.js cannot import TypeScript directly, so we read and inspect the
+// source instead of evaluating it.
+try {
+  const entryPath = new URL(
+    "../src/adapters/inbound/pi/extension.ts",
+    import.meta.url,
+  );
+  const entrySource = await readFile(entryPath, "utf8");
+  if (!/export\s+default\s+function\b/.test(entrySource)) {
+    failures.push(
+      "pi extension entry point does not export a default function",
+    );
+  } else {
+    const defaultFnMatch = entrySource.match(
+      /export\s+default\s+function\s+(\w+)\s*\(([^)]*)\)/,
+    );
+    if (!defaultFnMatch) {
+      failures.push(
+        "pi extension entry point default export is not a named function",
+      );
+    } else {
+      const params = defaultFnMatch[2].replace(/\s/g, "").replace(/,$/, "");
+      if (params.split(",").length !== 1) {
+        failures.push(
+          `pi extension entry point expects 1 parameter (ExtensionAPI), got ${params.split(",").length}`,
+        );
+      }
+    }
+  }
+} catch (error) {
+  failures.push(
+    `cannot read pi extension entry point: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
+}
+
+// 5. No accidental Bun globals in the source artifact.
+// The production source (src/) must not import Bun-specific modules.
+try {
+  const entrySource = await readFile(
+    new URL("../src/adapters/inbound/pi/extension.ts", import.meta.url),
+    "utf8",
+  );
+  for (const bunGlobal of [
+    "import.meta.bun",
+    "Bun.",
+    "from 'bun:'",
+    'from "bun:"',
+  ]) {
+    if (entrySource.includes(bunGlobal)) {
+      failures.push(`entry point uses Bun global: ${bunGlobal}`);
+    }
+  }
+} catch (error) {
+  failures.push(
+    `cannot read entry point source: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
+}
+
 if (failures.length > 0) {
   for (const failure of failures) {
     console.error(`node-smoke-test: FAIL ${failure}`);

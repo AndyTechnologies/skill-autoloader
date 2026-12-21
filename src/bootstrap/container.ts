@@ -1,9 +1,13 @@
 import type {
   ExtensionAPI,
+  ExtensionCommandContext,
   ExtensionContext,
+  SessionStartEvent,
+  BeforeAgentStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { realpathSync } from "node:fs";
 
+import type { InteractionPort } from "../application/ports/interaction.port.ts";
 import type { LoggerPort } from "../application/ports/logger.port.ts";
 import type { Skill } from "../domain/entities/skill.ts";
 import { skillIdToString } from "../domain/value-objects/skill-id.ts";
@@ -117,7 +121,8 @@ export class Container {
   build(): void {
     const logger = new ConsoleLogger();
     const configRepository = new FilesystemConfigRepository();
-    const interaction = new PiUiAdapter(this.pi.ui ?? {});
+    const createInteraction = (ctx: ExtensionContext): InteractionPort =>
+      new PiUiAdapter(ctx.ui);
     const matchEvaluator = new MatchEvaluator();
 
     // Shared project-trust box: captured at `session_start` and read by the
@@ -152,49 +157,56 @@ export class Container {
       loadSkills,
       manageSkillPolicy,
       injector,
+      createInteraction,
       matchEvaluator,
-      interaction,
       configRepository,
       logger,
     );
 
     this.pi.on(
       "session_start",
-      async (_event: unknown, ctx: unknown): Promise<void> => {
-        await lifecycle.handleSessionStart(ctx as unknown as ExtensionContext);
+      async (
+        _event: SessionStartEvent,
+        ctx: ExtensionContext,
+      ): Promise<void> => {
+        await lifecycle.handleSessionStart(ctx);
       },
     );
 
     this.pi.on(
       "before_agent_start",
-      async (event: unknown, _ctx: unknown): Promise<void> => {
-        const e = event as unknown as {
-          readonly systemPromptOptions?: {
-            readonly skills?: readonly unknown[];
-            readonly sections?: unknown;
-          } | null;
-        };
+      async (event: BeforeAgentStartEvent, _ctx: ExtensionContext) => {
         // Feed the current event's Pi inventory into the discovery adapter
         // before the catalog is consulted (S4/S5: Pi inventory is authoritative).
-        const piSkills = Array.isArray(e?.systemPromptOptions?.skills)
-          ? (e.systemPromptOptions.skills as readonly PiInventorySkill[])
+        // `systemPromptOptions` only declares `sections` in the real contract;
+        // the skills list is read defensively through a cast.
+        const rawOptions = event.systemPromptOptions as unknown as {
+          readonly skills?: readonly unknown[];
+        } | null;
+        const piSkills = Array.isArray(rawOptions?.skills)
+          ? (rawOptions.skills as readonly PiInventorySkill[])
           : [];
         piInventory.setPiSkills(piSkills);
 
         await lifecycle.handleBeforeAgentStart(event);
+        return {};
       },
     );
 
     // session_shutdown: no closable resources in this composition
     // (no watchers, servers, processes, timers) — not registered (S11).
 
-    this.pi.registerCommand(
-      "skill-autoloader",
-      async (rawArgs: unknown, ctx: unknown): Promise<void> => {
-        const args = String(rawArgs ?? "")
+    this.pi.registerCommand("skill-autoloader", {
+      description:
+        "Manage the skill autoloader: setup, list, status, reset and diagnostics",
+      handler: async (
+        args: unknown,
+        ctx: ExtensionCommandContext,
+      ): Promise<void> => {
+        const argList = String(args ?? "")
           .split(/\s+/)
           .filter((arg) => arg.length > 0);
-        const parsed = commandHandler.parse(args);
+        const parsed = commandHandler.parse(argList);
         if (parsed === null) {
           notify(ctx, {
             message:
@@ -258,30 +270,23 @@ export class Container {
           }
         }
       },
-    );
+    });
 
     logger.debug("skill-autoloader container wired");
   }
 }
 
 /**
- * Notify the user through the command handler's `ctx.ui`, best-effort.
+ * Notify the user through the command's `ctx.ui`, best-effort.
+ * `kind` is translated to Pi's `notify` `type` ("warn" -> "warning").
  */
 function notify(
-  ctx: unknown,
-  options: { readonly message: string; readonly kind?: string },
+  ctx: ExtensionContext,
+  options: {
+    readonly message: string;
+    readonly kind?: "info" | "warn" | "error";
+  },
 ): void {
-  const ui = (
-    ctx as
-      | {
-          readonly ui?: {
-            readonly notify?: (o: {
-              readonly message: string;
-              readonly kind?: string;
-            }) => unknown;
-          };
-        }
-      | undefined
-  )?.ui;
-  ui?.notify?.(options);
+  const type = options.kind === "warn" ? "warning" : (options.kind ?? "info");
+  ctx.ui.notify(options.message, type);
 }

@@ -1,12 +1,12 @@
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { join } from "node:path";
-import { writeFile, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { PiExtensionAdapter } from "../../../src/adapters/inbound/pi/extension.ts";
+import createSkillAutoloaderExtension from "../../../src/adapters/inbound/pi/extension.ts";
 import { Container } from "../../../src/bootstrap/container.ts";
 import { LifecycleHandler } from "../../../src/adapters/inbound/pi/lifecycle-handler.ts";
+import { PiUiAdapter } from "../../../src/adapters/inbound/pi/ui-adapter.ts";
 import { InitializeConfiguration } from "../../../src/application/use-cases/initialize-configuration.ts";
 import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
 import { initialAutoLoaderConfig } from "../../../src/domain/value-objects/autoloader-config.ts";
@@ -14,15 +14,13 @@ import { MatchEvaluator } from "../../../src/application/services/match-evaluato
 import type {
   ExtensionAPI,
   ExtensionContext,
+  ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
-import type { ConfigRepositoryPort } from "../../../src/application/ports/config-repository.port.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
 import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
 import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
 import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
-import type { PromptInjectorPort } from "../../../src/application/ports/prompt-injector.port.ts";
 
 const FIXTURES = new URL("../../../tests/fixtures/", import.meta.url);
 const RUST_SKILL_MD = fileURLToPath(
@@ -39,19 +37,35 @@ const logger: LoggerPort = {
   error: () => {},
 };
 
-class FakeExtensionAPI implements ExtensionAPI {
-  readonly events = new Map<string, (...args: unknown[]) => unknown>();
-  readonly commands = new Map<string, (...args: unknown[]) => unknown>();
+/**
+ * Minimal in-memory `ExtensionAPI` double: records `on` lifecycle hooks and
+ * `registerCommand` options objects, exactly as the real Pi API receives them.
+ */
+class FakeExtensionAPI {
+  readonly events = new Map<
+    string,
+    (event: unknown, ctx: unknown) => unknown
+  >();
+  readonly commands = new Map<
+    string,
+    {
+      readonly description?: string;
+      readonly handler: (args: unknown, ctx: unknown) => Promise<unknown>;
+    }
+  >();
 
-  on(event: string, handler: (...args: unknown[]) => unknown): void {
+  on(event: string, handler: (event: unknown, ctx: unknown) => unknown): void {
     this.events.set(event, handler);
   }
 
   registerCommand(
     name: string,
-    handler: (...args: unknown[]) => unknown,
+    options: {
+      readonly description?: string;
+      readonly handler: (args: unknown, ctx: unknown) => Promise<unknown>;
+    },
   ): void {
-    this.commands.set(name, handler);
+    this.commands.set(name, options);
   }
 }
 
@@ -59,23 +73,18 @@ class FakeCatalog implements SkillCatalogPort {
   async discover(): Promise<readonly Skill[]> {
     return [];
   }
-  async execute(): Promise<readonly Skill[]> {
-    return [];
-  }
 }
 
 class FakeResolveSkills {
-  async execute(
-    defaultPolicy?: "always" | "match" | "optional" | "disabled",
-  ): Promise<readonly ResolvedSkill[]> {
+  async execute(): Promise<readonly ResolvedSkill[]> {
     return [];
   }
 }
 
 class FakeLoadSkills {
   async execute(
-    skills: readonly Skill[],
-    reasonFor: (skill: Skill) => string,
+    _skills: readonly Skill[],
+    _reasonFor: (skill: Skill) => string,
   ): Promise<readonly LoadedSkill[]> {
     return [];
   }
@@ -83,34 +92,16 @@ class FakeLoadSkills {
 
 class FakeManageSkillPolicy {
   async execute(
-    identity: {
+    _identity: {
       readonly name: string;
       readonly scope: string;
       readonly source: string;
     },
-    policy: "always" | "match" | "optional" | "disabled",
-    matchRule?: unknown,
+    _policy: "always" | "match" | "optional" | "disabled",
+    _matchRule?: unknown,
   ): Promise<void> {
     return;
   }
-}
-
-function recordingInteraction(selectResult: unknown): InteractionPort & {
-  readonly notified: readonly { message: string; kind?: string }[];
-} {
-  const notified: { message: string; kind?: string }[] = [];
-  const ui: InteractionPort = {
-    select: async () => selectResult,
-    confirm: async () => false,
-    input: async () => null,
-    editor: async () => null,
-    notify: (options) => {
-      notified.push(options);
-    },
-  };
-  return ui as InteractionPort & {
-    readonly notified: readonly { message: string; kind?: string }[];
-  };
 }
 
 beforeAll(async () => {
@@ -128,18 +119,37 @@ afterAll(async () => {
   await rm(agentDir, { recursive: true, force: true }).catch(() => {});
 });
 
+function interactiveCtx(ui: unknown): ExtensionContext {
+  return {
+    mode: "tui",
+    hasUI: true,
+    ui,
+    cwd: "/",
+    isProjectTrusted: () => true,
+  } as unknown as ExtensionContext;
+}
+
 describe("Pi extension contract", () => {
-  it("registers session_start, before_agent_start and the skill-autoloader command", () => {
+  it("is loadable through the default entrypoint", () => {
     const pi = new FakeExtensionAPI();
-    const adapter = new PiExtensionAdapter(
-      pi,
-      recordingInteraction(null),
-      logger,
-    );
-    adapter.register();
+    expect(() => createSkillAutoloaderExtension(pi)).not.toThrow();
     expect(pi.events.has("session_start")).toBe(true);
     expect(pi.events.has("before_agent_start")).toBe(true);
     expect(pi.commands.has("skill-autoloader")).toBe(true);
+  });
+
+  it("registers session_start, before_agent_start and the skill-autoloader command", () => {
+    const pi = new FakeExtensionAPI();
+    new Container(pi).build();
+    expect(pi.events.has("session_start")).toBe(true);
+    expect(pi.events.has("before_agent_start")).toBe(true);
+
+    const command = pi.commands.get("skill-autoloader");
+    expect(command).toBeDefined();
+    // `registerCommand` receives an options object ({ description, handler }),
+    // never a bare function.
+    expect(command?.description).toContain("skill autoloader");
+    expect(typeof command?.handler).toBe("function");
   });
 
   it("before_agent_start injects only skill_autoloader from the event inventory", async () => {
@@ -159,6 +169,8 @@ describe("Pi extension contract", () => {
     const sections: Record<string, string> = { other: "keep me" };
     await (beforeAgentStart as (event: unknown, ctx: unknown) => Promise<void>)(
       {
+        type: "before_agent_start",
+        systemPrompt: "",
         systemPromptOptions: {
           skills: [
             {
@@ -170,7 +182,7 @@ describe("Pi extension contract", () => {
           sections,
         },
       },
-      { host: "tui" } as unknown as ExtensionContext,
+      interactiveCtx({}),
     );
 
     expect(sections.skill_autoloader).toBeDefined();
@@ -187,18 +199,20 @@ describe("Pi extension contract", () => {
     new Container(pi).build();
     const command = pi.commands.get("skill-autoloader");
     expect(command).toBeDefined();
+    expect(typeof command?.handler).toBe("function");
 
     const notified: { message: string; kind?: string }[] = [];
-    const ctx = {
-      ui: {
-        notify: (options: { message: string; kind?: string }) => {
-          notified.push(options);
-        },
+    const ctx = interactiveCtx({
+      notify: (message: string, type?: string) => {
+        notified.push({ message, kind: type });
       },
-    } as unknown as ExtensionContext;
+    });
 
-    const run = (args: unknown) =>
-      (command as (rawArgs: unknown, ctx: unknown) => Promise<void>)(args, ctx);
+    const run = (args: string) =>
+      (command!.handler as (args: string, ctx: unknown) => Promise<void>)(
+        args,
+        ctx,
+      );
 
     await run("");
     await run("list");
@@ -223,10 +237,15 @@ describe("Pi extension contract", () => {
       logger,
     );
     const selectCalls: number[] = [];
-    const interaction = recordingInteraction(null);
-    interaction.select = async () => {
-      selectCalls.push(1);
-      return null;
+    const ui = {
+      select: async () => {
+        selectCalls.push(1);
+        return undefined;
+      },
+      confirm: async () => false,
+      input: async () => undefined,
+      editor: async () => undefined,
+      notify: () => {},
     };
 
     const handler = new LifecycleHandler(
@@ -237,16 +256,13 @@ describe("Pi extension contract", () => {
       new FakeLoadSkills(),
       new FakeManageSkillPolicy(),
       { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+      (_ctx: ExtensionContext) => new PiUiAdapter(ui),
       new MatchEvaluator(),
-      interaction,
       configRepository,
       logger,
     );
 
-    await handler.handleSessionStart({
-      isProjectTrusted: () => true,
-      host: "tui",
-    } as unknown as ExtensionContext);
+    await handler.handleSessionStart(interactiveCtx(ui));
 
     expect(selectCalls).toEqual([1]);
     expect(await configRepository.read()).toEqual(initialAutoLoaderConfig());
@@ -258,7 +274,7 @@ describe("Pi extension contract", () => {
       configRepository,
       logger,
     );
-    const interaction: InteractionPort = {
+    const ui = {
       select: async () => {
         throw new Error("select must not be called outside interactive hosts");
       },
@@ -272,7 +288,7 @@ describe("Pi extension contract", () => {
         throw new Error("editor must not be called outside interactive hosts");
       },
       notify: () => {},
-    };
+    } as unknown as ExtensionUIContext;
 
     const handler = new LifecycleHandler(
       { trusted: false },
@@ -282,15 +298,18 @@ describe("Pi extension contract", () => {
       new FakeLoadSkills(),
       new FakeManageSkillPolicy(),
       { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+      (_ctx: ExtensionContext) => new PiUiAdapter(ui),
       new MatchEvaluator(),
-      interaction,
       configRepository,
       logger,
     );
 
     await handler.handleSessionStart({
+      mode: "print",
+      hasUI: false,
+      ui,
+      cwd: "/",
       isProjectTrusted: () => true,
-      host: "print",
     } as unknown as ExtensionContext);
     expect(await configRepository.read()).toEqual(initialAutoLoaderConfig());
   });

@@ -13,7 +13,18 @@ export class InitializeConfiguration {
   ) {}
 
   async execute(): Promise<void> {
-    const existing = await this.config.read();
+    let existing: AutoLoaderConfig;
+    try {
+      existing = await this.config.read();
+    } catch (err) {
+      // Un archivo corrupto o con versión futura no debe detener el ciclo de
+      // vida: no se crea nada, no se lanza, solo se loggedura y se continúa.
+      this.logger.error(
+        "configuration initialization skipped: unable to read configuration",
+        err,
+      );
+      return;
+    }
     // If a config already exists, do not overwrite it.
     if (existing.schemaVersion) {
       this.logger.debug("configuration already initialized");

@@ -47,11 +47,30 @@ interface RegistryEntry {
  */
 export function userSkillDirs(): string[] {
   const home = homedir();
-  return [
+  const dirs: string[] = [
     joinUserRoot(home, ".agents", "skills"),
     joinUserRoot(home, ".config", "opencode", "skills"),
     joinUserRoot(home, ".claude", "skills"),
+    joinUserRoot(home, ".pi", "agent", "skills"),
+    joinUserRoot(home, ".config", "agents", "skills"),
+    joinUserRoot(home, ".kimi-code", "skills"),
+    joinUserRoot(home, ".kimi", "skills"),
+    joinUserRoot(home, ".config", "kilo", "skills"),
+    joinUserRoot(home, ".gemini", "skills"),
+    joinUserRoot(home, ".cursor", "skills"),
+    joinUserRoot(home, ".copilot", "skills"),
+    joinUserRoot(home, ".codeium", "windsurf", "skills"),
+    joinUserRoot(home, ".qwen", "skills"),
+    joinUserRoot(home, ".kiro", "skills"),
+    joinUserRoot(home, ".openclaw", "skills"),
+    joinUserRoot(home, ".hermes", "skills"),
+    joinUserRoot(home, ".trae", "skills"),
   ];
+  const codexHome = process.env.CODEX_HOME;
+  if (codexHome) {
+    dirs.push(resolve(codexHome, "skills"));
+  }
+  return dirs;
 }
 
 function joinUserRoot(home: string, ...parts: string[]): string {
@@ -108,6 +127,30 @@ function isWithinAllowedRoots(
 const SEPARATOR_CELL = /^:?-+:?$/;
 const HEADER_NAME = "skill";
 
+/**
+ * Split a registry table row on `|`, but treat `\|` as an escaped pipe that
+ * belongs to the cell value. Escaped pipes are unescaped to `|` in the
+ * returned cells, so a value containing `\|` never misaligns the columns.
+ */
+function splitTableRow(line: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\" && i + 1 < line.length && line[i + 1] === "|") {
+      current += "|";
+      i++;
+    } else if (ch === "|") {
+      cells.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current);
+  return cells;
+}
+
 function stripWrappingBackticks(value: string): string {
   return value.length > 1 && value.startsWith("`") && value.endsWith("`")
     ? value.slice(1, -1)
@@ -125,6 +168,42 @@ function normalizePath(p: string): string {
 }
 
 /**
+ * Lee `disableModelInvocation` del frontmatter YAML de un SKILL.md (bloque
+ * delimitado por `---`). Nunca falla: devuelve `false` cuando el archivo no
+ * se puede leer, no tiene frontmatter o no define la clave.
+ */
+async function readDisableModelInvocation(
+  skillMdPath: string,
+): Promise<boolean> {
+  let content: string;
+  try {
+    content = await fs.readFile(skillMdPath, "utf8");
+  } catch {
+    return false;
+  }
+  if (!content.startsWith("---\n")) {
+    return false;
+  }
+  const end = content.indexOf("\n---", 4);
+  if (end === -1) {
+    return false;
+  }
+  const frontmatter = content.slice(4, end);
+  for (const line of frontmatter.split(/\r?\n/)) {
+    const separator = line.indexOf(":");
+    if (separator === -1) {
+      continue;
+    }
+    const key = line.slice(0, separator).trim();
+    if (key !== "disableModelInvocation") {
+      continue;
+    }
+    return line.slice(separator + 1).trim() === "true";
+  }
+  return false;
+}
+
+/**
  * Parse the `.atl/skill-registry.md` table:
  * `| Skill | Trigger / description | Scope | Path |`
  *
@@ -136,7 +215,7 @@ function parseRegistryTable(markdown: string): RegistryEntry[] {
     if (!line.startsWith("|")) {
       continue;
     }
-    const cells = line.split("|").map((cell) => cell.trim());
+    const cells = splitTableRow(line).map((cell) => cell.trim());
     if (cells.length > 0 && cells[0] === "") {
       cells.shift();
     }
@@ -294,6 +373,12 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       seenIdentities.add(identityKey);
       seenPaths.add(canonical);
 
+      // P1.5: disableModelInvocation del frontmatter del SKILL.md. Si el
+      // archivo no se puede leer o el frontmatter no lo define, se deja false.
+      const disableModelInvocation = await readDisableModelInvocation(
+        entry.skillMdPath,
+      );
+
       skills.push({
         identity,
         name: entry.name,
@@ -308,7 +393,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
         skillMdPath: normalizePath(entry.skillMdPath),
         policy: DEFAULT_ACTIVATION_POLICY,
         matchRule: undefined,
-        disableModelInvocation: false,
+        disableModelInvocation,
         sourceScope: entry.scope,
         sourceOrigin: "top-level",
         source: "gentle-shell",

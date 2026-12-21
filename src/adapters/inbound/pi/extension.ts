@@ -1,50 +1,20 @@
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
-import type { InteractionPort } from "../../../application/ports/interaction.port.ts";
-import type { LoggerPort } from "../../../application/ports/logger.port.ts";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Container } from "../../../bootstrap/container.ts";
 
 /**
- * PiExtensionAdapter — registers the Pi lifecycle hooks and the
- * `/skill-autoloader` command. It translates runtime events into use-case
- * calls; it contains no business logic.
+ * Extension factory — the entry point Pi loads from `package.json`
+ * `"pi.extensions"`. It builds the Container, which registers the
+ * `session_start` / `before_agent_start` lifecycle hooks and the
+ * `/skill-autoloader` command with real handlers.
  */
-export class PiExtensionAdapter {
-  constructor(
-    private readonly pi: ExtensionAPI,
-    private readonly interaction: InteractionPort,
-    private readonly logger: LoggerPort,
-  ) {}
-
-  register(): void {
-    this.pi.on(
-      "session_start",
-      this.handleSessionStart.bind(this) as (...args: unknown[]) => unknown,
-    );
-    this.pi.on(
-      "before_agent_start",
-      this.handleBeforeAgentStart.bind(this) as (...args: unknown[]) => unknown,
-    );
-    this.pi.registerCommand(
-      "skill-autoloader",
-      this.handleCommand.bind(this) as (...args: unknown[]) => unknown,
-    );
-    this.logger.debug("pi extension adapter registered");
-  }
-
-  private async handleSessionStart(_ctx: ExtensionContext): Promise<void> {
-    this.logger.debug("session_start");
-  }
-
-  private async handleBeforeAgentStart(_ctx: ExtensionContext): Promise<void> {
-    this.logger.debug("before_agent_start");
-  }
-
-  private async handleCommand(
-    _ctx: ExtensionContext,
-    _args: string[],
-  ): Promise<void> {
-    this.logger.debug("skill-autoloader command invoked");
+export default function createSkillAutoloaderExtension(pi: ExtensionAPI): void {
+  try {
+    const container = new Container(pi);
+    container.build();
+  } catch (error) {
+    // Initialization runs before any command context exists, so there is no
+    // `ctx.ui` to notify through (UI lives on the command context, not on
+    // `ExtensionAPI`). Surface the failure to Pi instead of swallowing it.
+    throw error;
   }
 }

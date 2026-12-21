@@ -93,27 +93,29 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     const target = this.configPath();
     const serialized = serializeConfig(config);
 
-    // Optimistic concurrency control: abort if the file changed since it was
-    // last read by this repository instance.
-    if (this.lastRaw !== null) {
-      let current: string | null = null;
-      try {
-        current = await fs.readFile(target, "utf8");
-      } catch (err) {
-        const code =
-          err instanceof Object &&
-          err !== null &&
-          typeof err === "object" &&
-          "code" in err
-            ? (err as { readonly code?: string }).code
-            : undefined;
-        if (code !== "ENOENT") {
-          throw err;
-        }
+    // Optimistic concurrency control (S7): always compare the file currently on
+    // disk against `this.lastRaw`, even when `lastRaw` is null ("the file did
+    // not exist at last read").
+    // - lastRaw === null, file now exists        -> conflict
+    // - lastRaw !== null, file now missing/diff  -> conflict
+    // - lastRaw === null, file still missing     -> write normally
+    let current: string | null = null;
+    try {
+      current = await fs.readFile(target, "utf8");
+    } catch (err) {
+      const code =
+        err instanceof Object &&
+        err !== null &&
+        typeof err === "object" &&
+        "code" in err
+          ? (err as { readonly code?: string }).code
+          : undefined;
+      if (code !== "ENOENT") {
+        throw err;
       }
-      if (current !== null && current !== this.lastRaw) {
-        throw new ConcurrentConfigurationError();
-      }
+    }
+    if (current !== this.lastRaw) {
+      throw new ConcurrentConfigurationError();
     }
 
     const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);

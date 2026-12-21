@@ -1,3 +1,4 @@
+import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { InteractionPort } from "../../../application/ports/interaction.port.ts";
 
 /**
@@ -10,25 +11,31 @@ import type { InteractionPort } from "../../../application/ports/interaction.por
  *
  * Only `ctx.ui.select/confirm/input/editor/notify` are used: no
  * `ctx.ui.custom()`, no TUI-only components, no direct terminal input.
+ *
+ * Pi's `select(title, options, opts?)` takes a list of strings and returns the
+ * chosen label (or `undefined`). The adapter translates the internal
+ * `{ label, value }` items into labels and maps the chosen label back to its
+ * value by index (index -> value). `confirm(title, message, opts?)`, `input`
+ * and `editor` map the port's single `prompt`/`defaultValue` onto Pi's
+ * positional arguments. `notify` translates `kind` ("warn" -> "warning") into
+ * Pi's `type`.
  */
 export class PiUiAdapter implements InteractionPort {
-  constructor(
-    private readonly ui: {
-      readonly select?: (...args: unknown[]) => unknown;
-      readonly confirm?: (...args: unknown[]) => unknown;
-      readonly input?: (...args: unknown[]) => unknown;
-      readonly editor?: (...args: unknown[]) => unknown;
-      readonly notify?: (...args: unknown[]) => unknown;
-    },
-  ) {}
+  constructor(private readonly ui: ExtensionUIContext) {}
 
   async select<T>(options: {
     readonly items: readonly { label: string; value: T }[];
     readonly prompt?: string;
   }): Promise<T | null> {
     try {
-      const result = await this.ui.select?.(options);
-      return result === null || result === undefined ? null : (result as T);
+      const labels = options.items.map((item) => item.label);
+      const result = await this.ui.select(options.prompt ?? "", labels);
+      if (result === null || result === undefined) {
+        return null;
+      }
+      const index = labels.indexOf(result);
+      const item = index < 0 ? undefined : options.items[index];
+      return item === undefined ? null : (item.value as T);
     } catch {
       return null;
     }
@@ -39,7 +46,7 @@ export class PiUiAdapter implements InteractionPort {
     readonly defaultValue?: boolean;
   }): Promise<boolean> {
     try {
-      return (await this.ui.confirm?.(options)) === true;
+      return (await this.ui.confirm(options.prompt, "")) === true;
     } catch {
       return false;
     }
@@ -50,7 +57,7 @@ export class PiUiAdapter implements InteractionPort {
     readonly defaultValue?: string;
   }): Promise<string | null> {
     try {
-      const result = await this.ui.input?.(options);
+      const result = await this.ui.input(options.prompt, options.defaultValue);
       return result === null || result === undefined ? null : String(result);
     } catch {
       return null;
@@ -62,7 +69,7 @@ export class PiUiAdapter implements InteractionPort {
     readonly defaultValue?: string;
   }): Promise<string | null> {
     try {
-      const result = await this.ui.editor?.(options);
+      const result = await this.ui.editor(options.prompt, options.defaultValue);
       return result === null || result === undefined ? null : String(result);
     } catch {
       return null;
@@ -74,7 +81,9 @@ export class PiUiAdapter implements InteractionPort {
     readonly kind?: "info" | "warn" | "error";
   }): void {
     try {
-      this.ui.notify?.(options);
+      const type =
+        options.kind === "warn" ? "warning" : (options.kind ?? "info");
+      this.ui.notify(options.message, type);
     } catch {
       // Notifications are best-effort: never throw.
     }

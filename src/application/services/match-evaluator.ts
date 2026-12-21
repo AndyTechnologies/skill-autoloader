@@ -27,31 +27,41 @@ export class MatchEvaluator {
     const promptLower = ctx.prompt.toLowerCase();
     const allPaths = [...ctx.referencedFiles, ...ctx.contextFilePaths];
 
+    // Only categories that are actually configured count. Empty categories
+    // yield no result: `all` requires every configured category to hold and
+    // `any` requires at least one configured category to match.
+    const termConfigured = rule.promptTerms.length > 0;
     const termMatch =
-      rule.promptTerms.length === 0
-        ? false
-        : rule.promptTerms.some((term) =>
-            promptLower.includes(term.toLowerCase()),
-          );
+      termConfigured &&
+      rule.promptTerms.some((term) => promptLower.includes(term.toLowerCase()));
 
+    const extensionConfigured = rule.extensions.length > 0;
     const extensionMatch =
-      rule.extensions.length === 0
-        ? false
-        : rule.extensions.some((ext) =>
-            allPaths.some((p) => p.toLowerCase().endsWith(ext.toLowerCase())),
-          );
+      extensionConfigured &&
+      rule.extensions.some((ext) =>
+        allPaths.some((p) => p.toLowerCase().endsWith(ext.toLowerCase())),
+      );
 
-    const globMatch = this.matchGlobs(rule.pathGlobs, allPaths);
+    const globConfigured = rule.pathGlobs.length > 0;
+    const globMatch =
+      globConfigured && this.matchGlobs(rule.pathGlobs, allPaths);
 
-    const categoryResults = [termMatch, extensionMatch, globMatch].filter(
-      (r) => r !== undefined,
-    );
+    const configured: boolean[] = [];
+    if (termConfigured) {
+      configured.push(termMatch);
+    }
+    if (extensionConfigured) {
+      configured.push(extensionMatch);
+    }
+    if (globConfigured) {
+      configured.push(globMatch);
+    }
 
     if (rule.mode === "any") {
-      return categoryResults.some((r) => r === true);
+      return configured.some((result) => result === true);
     }
     // "all": every configured category must hold
-    return categoryResults.every((r) => r === true);
+    return configured.every((result) => result === true);
   }
 
   private isEmpty(rule: MatchRule): boolean {

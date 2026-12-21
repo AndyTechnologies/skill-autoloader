@@ -54,6 +54,15 @@ export class ResolveSkills {
         configured: configured?.policy,
         defaultPolicy: effectiveDefault,
         matchRule: configured?.matchRule,
+        // P1.5: disableModelInvocation se propaga desde cualquiera de las dos
+        // fuentes; si alguna es true, el skill queda bajo la restricción.
+        // `configured` se lee del SkillConfig del puerto de configuración, que
+        // no declara el campo; se accede con un cast al tipo de dominio.
+        disableModelInvocation:
+          (configured as { readonly disableModelInvocation?: boolean })
+            ?.disableModelInvocation === true ||
+          (skill as { readonly disableModelInvocation?: boolean })
+            .disableModelInvocation === true,
       });
       resolved.push({
         skill,
