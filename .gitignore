@@ -24,6 +24,9 @@ Thumbs.db
 # Gentle Shell artifact (pre-existing, not part of this project)
 .atl/
 
+# Git worktrees (per-worktree environments, never committed)
+.worktrees/
+
 # CodeGraph index (per-worktree, never committed)
 .codegraph/
 
