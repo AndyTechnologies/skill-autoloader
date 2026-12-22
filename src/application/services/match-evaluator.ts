@@ -86,15 +86,19 @@ export class MatchEvaluator {
     }
     // P1.2: relativize each path against projectRoot before glob evaluation.
     // Patterns in pathGlobs are relative to the project root (e.g. .github/workflows/**).
-    // When projectRoot is present, relativize paths so relative patterns match.
-    // Paths outside the project root (relative starts with ..) are excluded.
+    // Use posix path operations so behavior is deterministic on Windows,
+    // macOS and Linux: a path like /workspace/.github/workflows/ci.yml
+    // relativizes against /workspace to .github/workflows/ci.yml on every OS.
+    const posixResolve = path.posix.resolve.bind(path.posix);
+    const posixIsAbsolute = path.posix.isAbsolute.bind(path.posix);
+    const posixRelative = path.posix.relative.bind(path.posix);
     const relativized = projectRoot
       ? paths.map((p) => {
           // Resolve relative paths against projectRoot first, then compute relative.
-          const fullPath = path.isAbsolute(p)
+          const fullPath = posixIsAbsolute(p)
             ? p
-            : path.resolve(projectRoot, p);
-          const rel = path.relative(projectRoot, fullPath);
+            : posixResolve(projectRoot, p);
+          const rel = posixRelative(projectRoot, fullPath);
           // If the relative path starts with .., the file is outside the project root.
           return rel.startsWith("..") ? null : rel;
         })

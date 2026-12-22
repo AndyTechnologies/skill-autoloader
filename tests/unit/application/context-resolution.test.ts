@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
 
+// Use posix path operations so the tests are deterministic on Windows,
+// macOS and Linux. The production code resolves context-file paths against
+// the effective cwd; what matters here is the argument order of resolve,
+// not the OS-specific path separator.
+const resolve = path.posix.resolve.bind(path.posix);
+const isAbsolute = path.posix.isAbsolute.bind(path.posix);
+
 describe("P1.1 — context file path resolution (resolvePath arg order)", () => {
   // The buggy code uses resolvePath(cf.path, contextRoot) — wrong arg order.
   // node:path.resolve(a, b): if b is absolute, b wins; if a is absolute but b is also absolute, b wins.
@@ -11,7 +18,7 @@ describe("P1.1 — context file path resolution (resolvePath arg order)", () => 
     // Current buggy: resolvePath(cf.path, contextRoot) = resolve("relative", "/workspace") → "/workspace"
     const cfPath = "skills/my-skill/context.md";
     const contextRoot = "/workspace";
-    const buggy = path.resolve(cfPath, contextRoot);
+    const buggy = resolve(cfPath, contextRoot);
     // The bug: the file path is discarded, only contextRoot remains
     expect(buggy).toBe("/workspace"); // demonstrates the bug
   });
@@ -20,7 +27,7 @@ describe("P1.1 — context file path resolution (resolvePath arg order)", () => 
     // Correct fix: resolvePath(contextRoot, cf.path) = resolve("/workspace", "skills/...") → "/workspace/skills/..."
     const cfPath = "skills/my-skill/context.md";
     const contextRoot = "/workspace";
-    const fixed = path.resolve(contextRoot, cfPath);
+    const fixed = resolve(contextRoot, cfPath);
     expect(fixed).toBe("/workspace/skills/my-skill/context.md");
   });
 
@@ -38,7 +45,7 @@ describe("P1.1 — context file path resolution (resolvePath arg order)", () => 
     // Demonstrate the bug: with wrong arg order, absolute cf.path gets discarded
     const cfPath = "/absolute/path/context.md";
     const contextRoot = "/workspace";
-    const result = path.resolve(cfPath, contextRoot); // buggy: (cf.path, contextRoot)
+    const result = resolve(cfPath, contextRoot); // buggy: (cf.path, contextRoot)
     // Bug: result is "/workspace" instead of "/absolute/path/context.md"
     expect(result).toBe("/workspace"); // this is the observed buggy behavior
   });
@@ -48,8 +55,8 @@ describe("P1.1 — context file path resolution (resolvePath arg order)", () => 
     const contextRoot = ""; // no cwd available
     // When no contextRoot, resolve against process cwd (simulated as /workspace)
     const resolved = contextRoot
-      ? path.resolve(contextRoot, cfPath)
-      : path.resolve("/workspace", cfPath);
+      ? resolve(contextRoot, cfPath)
+      : resolve("/workspace", cfPath);
     expect(resolved).toBe("/workspace/skills/context.md");
   });
 
@@ -60,9 +67,9 @@ describe("P1.1 — context file path resolution (resolvePath arg order)", () => 
     for (const cf of contextFiles) {
       // Current buggy code would be: path.resolve(cf.path, contextRoot)
       // But since contextFiles is empty, the loop doesn't execute
-      const resolved = path.isAbsolute(cf.path)
+      const resolved = isAbsolute(cf.path)
         ? cf.path
-        : path.resolve(contextRoot, cf.path);
+        : resolve(contextRoot, cf.path);
       contextFilePaths.push(resolved);
     }
     expect(contextFilePaths).toEqual([]);
@@ -75,11 +82,11 @@ describe("P1.1 — context file path resolution (resolvePath arg order)", () => 
     ] as readonly { path: string; content: string }[];
     const contextRoot = "/workspace";
     const contextFilePaths: string[] = [];
-    // After fix: path.resolve(contextRoot, cf.path) for relative paths
+    // After fix: resolve(contextRoot, cf.path) for relative paths
     for (const cf of contextFiles) {
-      const resolved = path.isAbsolute(cf.path)
+      const resolved = isAbsolute(cf.path)
         ? cf.path
-        : path.resolve(contextRoot, cf.path);
+        : resolve(contextRoot, cf.path);
       contextFilePaths.push(resolved);
     }
     expect(contextFilePaths).toEqual([
