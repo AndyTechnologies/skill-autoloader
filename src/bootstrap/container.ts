@@ -127,10 +127,15 @@ export class Container {
 
     // Shared project-trust box: captured at `session_start` and read by the
     // Gentle Shell registry adapter when discovering project-scoped skills.
+    //
+    // Assumption: Pi guarantees serial execution of lifecycle events
+    // (session_start → before_agent_start → session_shutdown) per agent.
+    // If concurrent sessions are supported, this box must be made per-session
+    // with a unique identity per lifecycle instance.
     const projectTrust = { trusted: false };
 
     const piInventory = new PiSkillInventoryAdapter(logger);
-    const registry = new GentleShellRegistryAdapter(
+    const registry = GentleShellRegistryAdapter.create(
       logger,
       () => projectTrust.trusted,
       "",

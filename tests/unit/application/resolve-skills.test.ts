@@ -57,10 +57,6 @@ function baseConfig(skills: AutoLoaderConfig["skills"]): AutoLoaderConfig {
     onboarding: { completed: false, dismissed: false },
     defaultPolicy: "optional",
     skills,
-    preferences: {
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
-    },
   };
 }
 

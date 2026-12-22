@@ -27,6 +27,11 @@ const FILE_PERMISSIONS = 0o600;
 /**
  * ConcurrentConfigurationError — the config file changed between read and
  * write (optimistic concurrency control, S7).
+ *
+ * Guarantee: this only detects conflicts within the same process / in-memory
+ * state. If two separate processes write to the same config file without
+ * coordinating through a shared mechanism, conflicts may not be detected.
+ * An in-memory mutex does not equal multi-process protection.
  */
 export class ConcurrentConfigurationError extends ConfigurationError {
   constructor() {
@@ -48,6 +53,13 @@ export class ConcurrentConfigurationError extends ConfigurationError {
  *   never destroyed.
  * - Atomic write: temp file + rename, permissions 0600 when the OS allows.
  * - Optimistic concurrent-write conflict control.
+ *   - Per-instance consistency: a write fails if the file changed since that
+ *     instance's last read.
+ *   - Cross-instance conflict detection: if two instances read the same state
+ *     and one writes, the second write detects the on-disk change and throws
+ *     `ConcurrentConfigurationError`.
+ *   - Does NOT provide multi-process safety: an in-memory mutex does not equal
+ *     multi-process coordination. Cross-process writers are not detected.
  * - No tokens or credentials are ever stored.
  */
 export class FilesystemConfigRepository implements ConfigRepositoryPort {

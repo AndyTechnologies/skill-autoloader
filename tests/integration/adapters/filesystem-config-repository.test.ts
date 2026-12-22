@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import {
   writeFile,
   readFile,
+  access,
   stat,
   mkdir,
   mkdtemp,
@@ -181,5 +182,180 @@ describe("FilesystemConfigRepository", () => {
       .catch((err) => err);
     expect(error).toBeInstanceOf(CorruptConfigurationError);
     expect((error as { code?: string }).code).toBe("corrupt_configuration");
+  });
+});
+
+/** Simple logger implementing LoggerPort for testing. */
+class TestLogger implements LoggerPort {
+  debug(_message: string, _args: unknown[]): void {}
+  info(_message: string, _args: unknown[]): void {}
+  warn(_message: string, _args: unknown[]): void {}
+  error(_message: string, _args: unknown[]): void {}
+}
+
+import { InitializeConfiguration } from "../../../src/application/use-cases/initialize-configuration.ts";
+import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
+
+describe("InitializeConfiguration", () => {
+  beforeEach(async () => {
+    previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    agentDir = await mkdtemp(join(tmpdir(), "skill-autoloader-init-"));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+  });
+
+  afterEach(async () => {
+    if (previousAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+    await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("persists default config on first run (ENOENT)", async () => {
+    const repo = new FilesystemConfigRepository();
+    const logger = new TestLogger();
+    const useCase = new InitializeConfiguration(repo, logger);
+
+    // No config file exists yet - execute should create and persist it
+    await useCase.execute();
+
+    // The config file should now exist on disk
+    const configPath = join(resolve(getAgentDir()), "skill-autoloader.json");
+    const exists = await access(configPath)
+      .then(() => true)
+      .catch(() => false);
+    expect(exists).toBe(true);
+
+    // The persisted config should be readable and valid
+    const readBack = await repo.read();
+    expect(readBack.schemaVersion).toBe(1);
+    expect(readBack.defaultPolicy).toBe("optional");
+    expect(readBack.onboarding).toEqual({ completed: false, dismissed: false });
+  });
+
+  it("does NOT overwrite an existing config", async () => {
+    const repo = new FilesystemConfigRepository();
+    const logger = new TestLogger();
+    const useCase = new InitializeConfiguration(repo, logger);
+
+    // First run: persists default config
+    await useCase.execute();
+
+    // Second run: should not overwrite
+    await useCase.execute();
+
+    // Config should still have the same values
+    const readBack = await repo.read();
+    expect(readBack.schemaVersion).toBe(1);
+    expect(readBack.onboarding.completed).toBe(false); // unchanged
+  });
+
+  it("handles corrupt config fail-safe", async () => {
+    const repo = new FilesystemConfigRepository();
+    const logger = new TestLogger();
+    const useCase = new InitializeConfiguration(repo, logger);
+
+    // Write corrupt config first
+    await writeFile(
+      join(resolve(getAgentDir()), "skill-autoloader.json"),
+      "not-json",
+      { encoding: "utf8" },
+    );
+
+    // execute should log error and not crash, not write anything
+    await useCase.execute();
+
+    // Config file should still be corrupt, not overwritten
+    const content = await readFile(
+      join(resolve(getAgentDir()), "skill-autoloader.json"),
+      "utf8",
+    );
+    expect(content).toBe("not-json");
+  });
+});
+
+describe("FilesystemConfigRepository - Concurrency (P1.6)", () => {
+  beforeEach(async () => {
+    previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    agentDir = await mkdtemp(join(tmpdir(), "skill-autoloader-conc-"));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+  });
+
+  afterEach(async () => {
+    if (previousAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+    await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("cross-instance conflict detection: second write detects on-disk change", async () => {
+    const repo1 = new FilesystemConfigRepository();
+    const repo2 = new FilesystemConfigRepository();
+
+    // Both instances read the same initial state (file doesn't exist)
+    const config1 = await repo1.read();
+    const config2 = await repo2.read();
+
+    // Instance 1 writes first
+    await repo1.write(config1);
+
+    // Instance 2's write should fail because the file changed since its read
+    await expect(repo2.write(config2)).rejects.toMatchObject({
+      code: "concurrent_configuration",
+    });
+  });
+
+  it("reset() concurrent with write() must not resurrect deleted config", async () => {
+    const repo1 = new FilesystemConfigRepository();
+    const repo2 = new FilesystemConfigRepository();
+
+    // Instance 1 writes config
+    await repo1.write(initialAutoLoaderConfig());
+
+    // Instance 2 reads the config
+    const readConfig = await repo2.read();
+
+    // Instance 1 calls reset() to delete the config
+    await repo1.reset();
+
+    // Instance 2's write based on stale state should fail, not resurrect the config
+    await expect(repo2.write(readConfig)).rejects.toMatchObject({
+      code: "concurrent_configuration",
+    });
+
+    // The file should still be gone (not resurrected)
+    const configPath = join(resolve(getAgentDir()), "skill-autoloader.json");
+    const exists = await access(configPath)
+      .then(() => true)
+      .catch(() => false);
+    expect(exists).toBe(false);
+  });
+
+  it("external writer modification between read and write → detected as conflict", async () => {
+    const repo = new FilesystemConfigRepository();
+
+    // Write initial config
+    await repo.write(initialAutoLoaderConfig());
+
+    // Read the config (pins lastRaw)
+    const readConfig = await repo.read();
+
+    // Modify the file externally (simulate another process)
+    await writeFile(
+      configPath(),
+      JSON.stringify({
+        ...readConfig,
+        onboarding: { completed: true, dismissed: false },
+      }),
+      { encoding: "utf8" },
+    );
+
+    // Write based on stale state should fail
+    await expect(repo.write(readConfig)).rejects.toMatchObject({
+      code: "concurrent_configuration",
+    });
   });
 });

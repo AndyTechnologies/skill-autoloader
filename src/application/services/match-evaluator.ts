@@ -1,4 +1,5 @@
 import type { MatchRule } from "../../domain/value-objects/match-rule.ts";
+import * as path from "node:path";
 
 /**
  * MatchContext — the information available to evaluate a match rule (S6).
@@ -7,6 +8,8 @@ export interface MatchContext {
   readonly prompt: string;
   readonly referencedFiles: readonly string[];
   readonly contextFilePaths: readonly string[];
+  /** projectRoot is the effective cwd of the current Pi session. */
+  readonly projectRoot?: string;
 }
 
 /**
@@ -44,7 +47,8 @@ export class MatchEvaluator {
 
     const globConfigured = rule.pathGlobs.length > 0;
     const globMatch =
-      globConfigured && this.matchGlobs(rule.pathGlobs, allPaths);
+      globConfigured &&
+      this.matchGlobs(rule.pathGlobs, allPaths, ctx.projectRoot);
 
     const configured: boolean[] = [];
     if (termConfigured) {
@@ -75,13 +79,29 @@ export class MatchEvaluator {
   private matchGlobs(
     globs: readonly string[],
     paths: readonly string[],
+    projectRoot?: string,
   ): boolean {
     if (globs.length === 0) {
       return false;
     }
-    // Rigorous, dependency-free glob matching (no picomatch at runtime here;
-    // picomatch can be added as a runtime dependency later if desired).
-    return globs.some((g) => paths.some((p) => this.globMatches(g, p)));
+    // P1.2: relativize each path against projectRoot before glob evaluation.
+    // Patterns in pathGlobs are relative to the project root (e.g. .github/workflows/**).
+    // When projectRoot is present, relativize paths so relative patterns match.
+    // Paths outside the project root (relative starts with ..) are excluded.
+    const relativized = projectRoot
+      ? paths.map((p) => {
+          // Resolve relative paths against projectRoot first, then compute relative.
+          const fullPath = path.isAbsolute(p)
+            ? p
+            : path.resolve(projectRoot, p);
+          const rel = path.relative(projectRoot, fullPath);
+          // If the relative path starts with .., the file is outside the project root.
+          return rel.startsWith("..") ? null : rel;
+        })
+      : paths.map((p) => p);
+    return globs.some((g) =>
+      relativized.some((p) => p !== null && this.globMatches(g, p)),
+    );
   }
 
   private globMatches(pattern: string, path: string): boolean {
@@ -122,11 +142,13 @@ export class MatchEvaluator {
           i += 1;
         } else {
           const classContent = pattern.slice(i + 1, close);
-          // Pass through valid character-class content (negation, ranges,
-          // escaped chars). Wrap in non-capturing group.
-          out += "(?:";
+          // Emit a real character class [...], preserving negation and ranges.
+          // Escape only ] (always), ^ (non-leading), - (non-leading/trailing), \\.
+          // Invalid/malformed classes (unclosed handled above) don't throw —
+          // try/catch in globMatches returns false.
+          out += "[";
           out += this.escapeCharClass(classContent);
-          out += ")";
+          out += "]";
           i = close + 1;
         }
       } else if (c === ".") {

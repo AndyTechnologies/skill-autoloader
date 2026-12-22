@@ -3,6 +3,7 @@ import type { SkillContent } from "../ports/skill-content.port.ts";
 import type { PromptInjectorPort } from "../ports/prompt-injector.port.ts";
 import type { SkillCatalogPort } from "../ports/skill-catalog.port.ts";
 import type { SkillContentPort } from "../ports/skill-content.port.ts";
+import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";
 
 /**
@@ -12,6 +13,7 @@ export interface LoadedSkill {
   readonly skill: Skill;
   readonly content: SkillContent;
   readonly reason: string;
+  readonly effectivePolicy: ActivationPolicy;
 }
 
 /**
@@ -27,7 +29,10 @@ export class LoadSkills {
 
   async execute(
     skills: readonly Skill[],
-    reasonFor: (skill: Skill) => string,
+    reasonFor: (skill: Skill) => {
+      reason: string;
+      effectivePolicy: ActivationPolicy;
+    },
   ): Promise<readonly LoadedSkill[]> {
     const loaded: LoadedSkill[] = [];
     for (const skill of skills) {
@@ -38,7 +43,13 @@ export class LoadSkills {
         );
         continue;
       }
-      loaded.push({ skill, content, reason: reasonFor(skill) });
+      const resolution = reasonFor(skill);
+      loaded.push({
+        skill,
+        content,
+        reason: resolution.reason,
+        effectivePolicy: resolution.effectivePolicy,
+      });
     }
     await this.injector.inject(
       loaded.map((l) => ({

@@ -1,16 +1,21 @@
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillContent } from "../../../application/ports/skill-content.port.ts";
 import type { PromptInjectorPort } from "../../../application/ports/prompt-injector.port.ts";
+import type { ActivationPolicy } from "../../../domain/value-objects/activation-policy.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 
 /**
  * Injected skill record — the shape passed to `inject`.
+ * Carries the effective resolved policy (not the discovery default), so the
+ * prompt injector can display the actual activation policy that the use case
+ * resolved (P2.1).
  */
 export type InjectedSkill = {
   readonly skill: Skill;
   readonly content: SkillContent;
   readonly reason: string;
+  readonly effectivePolicy: ActivationPolicy;
 };
 
 /**
@@ -91,12 +96,12 @@ function buildInstructions(skills: readonly InjectedSkill[]): string {
   );
   lines.push("");
 
-  for (const { skill, content, reason } of skills) {
+  for (const { skill, content, reason, effectivePolicy } of skills) {
     const fenceSize = maxBacktickRun(content.content) + 1;
     const fence = "`".repeat(Math.max(fenceSize, 3));
     lines.push(`# Skill: ${skill.identity.name}`);
     lines.push(`- origin: ${skill.origin}`);
-    lines.push(`- policy: ${skill.policy}`);
+    lines.push(`- policy: ${effectivePolicy}`);
     lines.push(`- activation reason: ${reason}`);
     lines.push(`- baseDir: ${skill.baseDir}`);
     lines.push(`- path: ${skill.skillMdPath}`);

@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { resolve as resolvePath } from "node:path";
+import { resolve as resolvePath, isAbsolute } from "node:path";
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { AutoLoaderConfig } from "../../../application/ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../../../application/ports/config-repository.port.ts";
@@ -143,7 +143,9 @@ export class LifecycleHandler {
         (r) =>
           skillIdToString(r.skill.identity) === skillIdToString(skill.identity),
       );
-      return resolution?.reason ?? `activated via ${skill.policy} policy`;
+      const reason =
+        resolution?.reason ?? `activated via ${skill.policy} policy`;
+      return { reason, effectivePolicy: skill.policy };
     });
   }
 
@@ -172,11 +174,20 @@ export class LifecycleHandler {
     if (!this.isInteractiveHost(ctx)) {
       return;
     }
-    const cfg = await this.config.read();
-    if (cfg.onboarding.completed || cfg.onboarding.dismissed) {
-      return;
+    try {
+      const cfg = await this.config.read();
+      if (cfg.onboarding.completed || cfg.onboarding.dismissed) {
+        return;
+      }
+      await this.runOnboarding(ctx, false);
+    } catch (err) {
+      // Config errors (corrupt JSON, missing, partially-invalid) must not stop
+      // the lifecycle. Log and continue without onboarding.
+      this.logger.error(
+        "maybeOnboard: configuration read failed; continuing without onboarding",
+        err,
+      );
     }
-    await this.runOnboarding(ctx, false);
   }
 
   private async runOnboarding(
@@ -198,49 +209,57 @@ export class LifecycleHandler {
       return;
     }
 
-    const cfg = await this.config.read();
-    switch (choice) {
-      case "configure": {
-        await this.openManagementMenu(ctx, cfg);
-        const current = await this.config.read();
-        await this.config.write({
-          ...current,
-          onboarding: { completed: true, dismissed: false },
-        });
-        break;
-      }
-      case "defaults": {
-        const skills = await this.discoverSkills.execute(ctx.cwd);
-        // P1.8: read current config just before writing to avoid overwriting
-        // concurrent changes. Only add new skills; preserve existing ones.
-        const currentCfg = await this.config.read();
-        const next: AutoLoaderConfig = {
-          ...currentCfg,
-          skills: { ...currentCfg.skills },
-        };
-        for (const skill of skills) {
-          const key = skillIdToString(skill.identity);
-          if (next.skills[key] === undefined) {
-            next.skills[key] = { identity: key, policy: "optional" };
-          }
+    try {
+      const cfg = await this.config.read();
+      switch (choice) {
+        case "configure": {
+          await this.openManagementMenu(ctx, cfg);
+          const current = await this.config.read();
+          await this.config.write({
+            ...current,
+            onboarding: { completed: true, dismissed: false },
+          });
+          break;
         }
-        await this.config.write(next);
-        await this.openManagementMenu(ctx, next);
-        const current = await this.config.read();
-        await this.config.write({
-          ...current,
-          onboarding: { completed: true, dismissed: false },
-        });
-        break;
+        case "defaults": {
+          const skills = await this.discoverSkills.execute(ctx.cwd);
+          // P1.8: read current config just before writing to avoid overwriting
+          // concurrent changes. Only add new skills; preserve existing ones.
+          const currentCfg = await this.config.read();
+          const next: AutoLoaderConfig = {
+            ...currentCfg,
+            skills: { ...currentCfg.skills },
+          };
+          for (const skill of skills) {
+            const key = skillIdToString(skill.identity);
+            if (next.skills[key] === undefined) {
+              next.skills[key] = { identity: key, policy: "optional" };
+            }
+          }
+          await this.config.write(next);
+          await this.openManagementMenu(ctx, next);
+          const current = await this.config.read();
+          await this.config.write({
+            ...current,
+            onboarding: { completed: true, dismissed: false },
+          });
+          break;
+        }
+        case "later": {
+          await this.config.write({
+            ...cfg,
+            onboarding: { completed: false, dismissed: true },
+          });
+          this.logger.debug("onboarding: dismissed by user");
+          break;
+        }
       }
-      case "later": {
-        await this.config.write({
-          ...cfg,
-          onboarding: { completed: false, dismissed: true },
-        });
-        this.logger.debug("onboarding: dismissed by user");
-        break;
-      }
+    } catch (err) {
+      // Config errors must not crash the onboarding flow.
+      this.logger.error(
+        "runOnboarding: configuration read/write failed; continuing",
+        err,
+      );
     }
   }
 
@@ -327,11 +346,23 @@ export class LifecycleHandler {
         if (!policy) {
           return;
         }
-        await this.manageSkillPolicy.execute(skill.identity, policy);
-        interaction.notify({
-          message: `skill-autoloader: ${skill.name} → ${policy}`,
-          kind: "info",
-        });
+        try {
+          await this.manageSkillPolicy.execute(skill.identity, policy);
+          interaction.notify({
+            message: `skill-autoloader: ${skill.name} → ${policy}`,
+            kind: "info",
+          });
+        } catch (err) {
+          this.logger.error(
+            "handleManagementChoice: policy update failed; continuing",
+            err,
+          );
+          interaction.notify({
+            message:
+              "skill-autoloader: failed to update skill policy; configuration error",
+            kind: "error",
+          });
+        }
         break;
       }
       case "match": {
@@ -342,13 +373,13 @@ export class LifecycleHandler {
         }
         // P1.7: use the persisted match rule as the editor prefill, not the
         // discovery object's matchRule (which may be stale or absent).
-        const currentCfg = await this.config.read();
+        const current = await this.config.read();
         const key = skillIdToString(skill.identity);
-        const persistedRule = currentCfg.skills[key]?.matchRule;
-        const current = JSON.stringify(persistedRule ?? null, null, 2);
+        const persistedRule = current.skills[key]?.matchRule;
+        const defaultValue = JSON.stringify(persistedRule ?? null, null, 2);
         const edited = await interaction.editor({
           prompt: "Match rule (JSON):",
-          defaultValue: current,
+          defaultValue,
         });
         if (edited === null) {
           return;
@@ -375,12 +406,14 @@ export class LifecycleHandler {
           });
           return;
         }
-        // Keep the current policy when saving the match rule (P1.6).
-        const configuredPolicy =
-          currentCfg.skills[key]?.policy ?? currentCfg.defaultPolicy;
+        // P2.3: read the current policy AFTER the editor, not before.
+        // This ensures that if the policy changed while the editor was open,
+        // we preserve the new policy instead of overwriting it with a stale value.
+        const afterCfg = await this.config.read();
+        const policy = afterCfg.skills[key]?.policy ?? afterCfg.defaultPolicy;
         await this.manageSkillPolicy.execute(
           skill.identity,
-          configuredPolicy,
+          policy,
           rule as MatchRule,
         );
         interaction.notify({
@@ -394,19 +427,32 @@ export class LifecycleHandler {
         if (!policy) {
           return;
         }
-        // P1.8: read current config just before writing, so concurrent
-        // changes are not lost. Only defaultPolicy changes; individual skills
-        // are preserved.
-        const currentCfg = await this.config.read();
-        const next: AutoLoaderConfig = {
-          ...currentCfg,
-          defaultPolicy: policy,
-        };
-        await this.config.write(next);
-        interaction.notify({
-          message: `skill-autoloader: default policy set to ${policy}`,
-          kind: "info",
-        });
+        try {
+          // P1.8: read current config just before writing, so concurrent
+          // changes are not lost. Only defaultPolicy changes; individual skills
+          // are preserved.
+          const currentCfg = await this.config.read();
+          const next: AutoLoaderConfig = {
+            ...currentCfg,
+            defaultPolicy: policy,
+          };
+          await this.config.write(next);
+          interaction.notify({
+            message: `skill-autoloader: default policy set to ${policy}`,
+            kind: "info",
+          });
+        } catch (err) {
+          // Config errors must not crash the management menu.
+          this.logger.error(
+            "handleManagementChoice: bulk policy update failed; continuing",
+            err,
+          );
+          interaction.notify({
+            message:
+              "skill-autoloader: failed to update default policy; configuration error",
+            kind: "error",
+          });
+        }
         break;
       }
     }
@@ -460,12 +506,20 @@ export class LifecycleHandler {
     const contextRoot = ctx?.cwd ?? "";
     const contextFiles = e?.systemPromptOptions?.contextFiles ?? [];
     // `contextFilePaths`: paths from `systemPromptOptions.contextFiles`,
-    // normalized to absolute paths relative to the effective cwd. Pi does not
-    // provide a referenced-files list on `before_agent_start`, so
-    // `referencedFiles` is always empty here (P1.1).
+    // normalized to absolute paths. P1.1: resolve cf.path correctly.
+    // - Absolute cf.path → used as-is (never mangled by contextRoot).
+    // - Relative cf.path + non-empty contextRoot (cwd) → resolve(contextRoot, cf.path).
+    // - Relative cf.path + no contextRoot → resolve against process cwd.
     const contextFilePaths: string[] = [];
     for (const cf of contextFiles) {
-      const resolved = resolvePath(cf.path, contextRoot);
+      let resolved: string;
+      if (isAbsolute(cf.path)) {
+        resolved = cf.path;
+      } else if (contextRoot) {
+        resolved = resolvePath(contextRoot, cf.path);
+      } else {
+        resolved = resolvePath(cf.path);
+      }
       contextFilePaths.push(resolved);
     }
     return {

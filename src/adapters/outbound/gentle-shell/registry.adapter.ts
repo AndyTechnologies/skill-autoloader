@@ -260,14 +260,18 @@ export function parseRegistryTable(markdown: string): RegistryEntry[] {
  *   h. Missing registry → continue with Pi inventory only (no blocking).
  */
 export class GentleShellRegistryAdapter implements SkillCatalogPort {
-  private readonly registryPath: string;
-
-  constructor(
+  private constructor(
     private readonly logger: LoggerPort,
     private readonly isProjectTrusted: () => boolean,
     private readonly cwd: string,
+  ) {}
+
+  static create(
+    logger: LoggerPort,
+    isProjectTrusted: () => boolean,
+    cwd: string,
   ) {
-    this.registryPath = resolve(cwd, REGISTRY_FILE);
+    return new GentleShellRegistryAdapter(logger, isProjectTrusted, cwd);
   }
 
   async discover(cwd?: string): Promise<readonly Skill[]> {
@@ -297,7 +301,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     const entries = parseRegistryTable(raw);
     this.logger.debug(
-      `parsed ${entries.length} registry entries from ${this.registryPath}`,
+      `parsed ${entries.length} registry entries from resolve(effectiveCwd, REGISTRY_FILE)`,
     );
 
     const skills: DiscoveredSkill[] = [];
@@ -353,8 +357,17 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
         continue;
       }
 
+      // P1.4: determine effective scope from canonical location.
+      // If the skill is under a project skill root, its effective scope is "project"
+      // regardless of the registry's free-text scope label.
+      const isUnderProjectRoot = roots.some(
+        (root) => canonical === root || canonical.startsWith(root + sep),
+      );
+      const effectiveScope = isUnderProjectRoot ? "project" : entry.scope;
+
       // Rule c: project-scoped skills only in a trusted project.
-      if (entry.scope === "project" && !this.isProjectTrusted()) {
+      // Use effective scope (location-derived) rather than registry label.
+      if (effectiveScope === "project" && !this.isProjectTrusted()) {
         this.logger.warn(
           `registry entry "${entry.name}": project-scoped skill in untrusted project, skipping`,
         );

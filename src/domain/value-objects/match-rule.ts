@@ -80,6 +80,7 @@ function isNonEmptyStringArray(value: unknown): value is readonly string[] {
 /**
  * Validate a match rule value. Throws `CorruptConfigurationError` when the
  * rule is malformed:
+ * - `null` is rejected explicitly.
  * - `mode` must be `"any"` or `"all"` (required).
  * - `promptTerms`, `extensions`, `pathGlobs` must be arrays of strings
  *   (required, not optional/undefined). Empty arrays are allowed per
@@ -91,6 +92,9 @@ function isNonEmptyStringArray(value: unknown): value is readonly string[] {
  * can silently reach the MatchEvaluator (P1.2).
  */
 export function validateMatchRule(value: unknown): asserts value is MatchRule {
+  if (value === null) {
+    throw new CorruptConfigurationError("matchRule must not be null");
+  }
   if (!isPlainObject(value)) {
     throw new CorruptConfigurationError("matchRule must be a JSON object");
   }
