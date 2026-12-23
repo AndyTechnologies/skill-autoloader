@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import {
   EMPTY_MATCH_RULE,
@@ -74,3 +77,5 @@ describe("normalizeMatchRule", () => {
     expect(rule.pathGlobs).toEqual([]);
   });
 });
+
+/* eslint-enable */

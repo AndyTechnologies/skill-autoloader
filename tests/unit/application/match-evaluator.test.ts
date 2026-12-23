@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
 import type { MatchRule } from "../../../src/domain/value-objects/match-rule.ts";
@@ -173,3 +176,5 @@ describe("empty rule", () => {
     ).toBe(false);
   });
 });
+
+/* eslint-enable */

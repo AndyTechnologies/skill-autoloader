@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -306,3 +309,5 @@ describe("gpui-rpc contract", () => {
     ]);
   });
 });
+
+/* eslint-enable */

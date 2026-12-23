@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import {
   ACTIVATION_POLICIES,
@@ -52,3 +55,5 @@ describe("isActivationPolicy", () => {
     }
   });
 });
+
+/* eslint-enable */

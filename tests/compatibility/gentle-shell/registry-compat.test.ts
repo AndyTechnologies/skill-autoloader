@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { join, sep } from "node:path";
 import {
@@ -107,3 +110,5 @@ describe("gentle-shell registry compatibility", () => {
     expect(after).toBe(before);
   });
 });
+
+/* eslint-enable */

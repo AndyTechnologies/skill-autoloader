@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { join, dirname } from "node:path";
 import { writeFile, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -5,7 +8,6 @@ import { tmpdir } from "node:os";
 import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/filesystem/skill-content.adapter.ts";
 import { LoadSkills } from "../../../src/application/use-cases/load-skills.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
-import type { SkillContentPort } from "../../../src/application/ports/skill-content.port.ts";
 import type { PromptInjectorPort } from "../../../src/application/ports/prompt-injector.port.ts";
 import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
@@ -128,3 +130,5 @@ describe("FilesystemSkillContentReader", () => {
     expect(injected).toEqual([]);
   });
 });
+
+/* eslint-enable */

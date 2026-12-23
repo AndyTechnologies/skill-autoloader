@@ -1,0 +1,28 @@
+[fmt]
+printWidth = 80
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = false
+trailingComma = "all"
+
+[lint]
+typeAware = true
+maxWarnings = 0
+
+[lint.rules]
+# Reglas activas en todo el código (incluido src/). No se desactivan
+# globalmente; los mocks de prueba con `any` intencional aplican su propia
+# excepción de archivo (ver tests/).
+
+[test]
+coverageReporter = ["text", "lcov"]
+coverageDir = "./coverage"
+coverageSkipTestFiles = true
+
+[coverageThreshold]
+lines = 80
+functions = 75
+
+[install]
+minimumReleaseAge = 259200
