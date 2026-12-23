@@ -1,0 +1,40 @@
+# Bun 1.5.0 toolchain modernization
+
+Feature: modernize the development toolchain with Bun 1.5.0 while keeping production runtime independent of Bun.
+Branch: `feature/bun-toolchain-modernization` (worktree `.worktrees/bun-toolchain`), base `c767113`.
+
+## Specs
+
+- S1: "**Objetivo arquitectónico fundamental: Bun debe ser la plataforma de desarrollo, testing y mantenimiento, pero el código de producción debe continuar siendo independiente del runtime Bun.**"
+- S2: "Ningún archivo de `src/` puede depender de: `Bun.*`, `bun:*`, `import.meta.bun`, `Bun.file()`, `Bun.write()`, `Bun.Glob`, `Bun.Archive`, `Bun.diff`, APIs exclusivas de Bun."
+- S3: "Conserva: Node.js `>=22.19.0` en `engines`." and "No cambies el comportamiento funcional del producto como consecuencia de esta modernización."
+- S4: "Antes de modificar archivos: 1. Comprueba `git status`. ... 3. No sobrescribas cambios ajenos a esta tarea. ... 6. No realices commits ni pushes."
+- S5: "Actualiza todos los puntos de configuración que fijan la versión de Bun." `.bun-version` = "1.5.0" and GitHub Actions "bun-version: 1.5.0"; "Mantén las referencias SHA completas de las GitHub Actions existentes."; "No elimines: Permisos mínimos, `persist-credentials: false`, Configuraciones de concurrency, actionlint, zizmor, La matriz de sistemas operativos."
+- S6: "Crea un `bunfig.toml` centralizado en la raíz del repositorio." with `[fmt]` (printWidth 80, tabWidth 2, useTabs false, semi true, singleQuote false, trailingComma "all"), `[lint] typeAware = true` and `maxWarnings = 0`, `[test] coverageReporter = ["text", "lcov"], coverageDir = "./coverage", coverageSkipTestFiles = true`, `[install] minimumReleaseAge = 259200`.
+- S7: Formatter: "Ejecuta `bun fmt --doctor`. Compara el comportamiento con Prettier instalado actualmente. Comprueba TypeScript, JavaScript, JSON, Markdown, YAML y TOML. ... Si los resultados son satisfactorios, sustituye Prettier. Si hay diferencias problemáticas que no pueden resolverse mediante configuración, conserva Prettier y documenta la decisión. No mantengas dos formateadores compitiendo sobre los mismos archivos."
+- S8: Typecheck: `"typecheck": "bun check --no-script"` and `"typecheck:tsc": "tsc --noEmit -p tsconfig.json"`; "No retires TypeScript como dependencia de desarrollo automáticamente." "Conserva una solución compatible con los agentes y entornos de desarrollo que trabajan con TypeScript."
+- S9: Linter: `"lint": "bun lint --no-script"`; must pass `bun run lint` and `bun lint --no-script --type-aware`; "Corrige los problemas reales." "Las excepciones deben ser locales, justificadas y documentadas." "No añadas ESLint ni oxlint como dependencias salvo que exista una funcionalidad específica no cubierta por Bun."
+- S10: Testing scripts: `"test:coverage": "bun test --coverage"`, `"test:changed": "bun test --changed"`, `"test:parallel": "bun test --parallel=4"`, conserva `"test": "bun test"` and `"test:watch": "bun test --watch"`. Coverage target "80 % de líneas. 75 % de funciones." with `coverageThreshold` per file, justified exclusions; "No actives cobertura automáticamente en todas las ejecuciones normales de `bun test`" and "No incluyas coverage generado en Git."
+- S11: Quality gates: `"check:parallel": "bun run --parallel format:check typecheck lint check:boundaries test package:check"` adapted to final scripts; keep `check` sequential; "No ejecutes `format` con escritura simultáneamente a otros controles." "Mantén los pasos independientes en GitHub Actions para obtener diagnósticos claros."
+- S12: Security: `"security:audit": "bun audit"`, `"deps:dedupe:check": "bun dedupe --check"`, license inventory `"bun pm licenses --json"`, "La auditoría debe fallar si el servicio de advisories no puede consultarse." "No ejecutes `bun audit fix` indiscriminadamente." trustedDependencies: "No añadas indiscriminadamente" `[]` nor `["*"]`; "Únicamente incorpora paquetes explícitamente autorizados cuando exista evidencia de que sus scripts de instalación son necesarios."
+- S13: Packaging: verify with `bun pm pack --dry-run --ignore-scripts`; package must include `package.json`, `src/adapters/inbound/pi/extension.ts`, production modules imported by it, docs, `README.md`, `LICENSE`; avoid tests/fixtures/workflows/dev scripts/ODD plans/temps/coverage. "Evalúa incorporar una propiedad `files` explícita en `package.json` con una allowlist." "Después actualiza `package:check` para verificar el manifiesto del paquete y crea comprobaciones que detecten si falta algún archivo obligatorio." "Añade la verificación del contenido del paquete a CI." "No generes tarballs innecesarios en el repositorio durante las comprobaciones normales."
+- S14: Node smoke test: "Amplía la comprobación para recorrer todos los archivos TypeScript de producción." Detect via AST: imports from bun / bun:*, dynamic imports, global `Bun`, `import.meta.bun`, `process.versions.bun`, `process.bun`. "La comprobación debe ejecutarse con Node.js puro. No debe importar `bun:test`, usar `Bun.*` ni ejecutar archivos mediante Bun." "Añade tests o fixtures para verificar que el detector identifica correctamente las dependencias prohibidas."
+- S15: CI: matrix Ubuntu/macOS/Windows; gates: bun ci, fmt --check, lint --no-script --type-aware, check --no-script, boundaries, full tests, package metadata check, node smoke test. Separate Linux coverage job (text + lcov + thresholds, fails). Separate Linux security/packaging job: `bun audit`, `bun dedupe --check`, `bun pm licenses --json`, `bun pm pack --dry-run --ignore-scripts`, evaluate `bun pm untrusted`. "La auditoría y el chequeo de duplicidades deben ser gates reales, no simples comandos informativos."
+- S16: Docs: update `README.md` dev/testing sections; create `docs/development-toolchain.md` covering 19 listed sections incl. "Funcionalidades de Bun evaluadas pero no adoptadas"; update `docs/compatibility.md` (Bun is dev-only, smoke test checks separation); add to `docs/architecture.md`: "**Runtime Independence: Bun is a development toolchain, not a production runtime dependency.**"; add CHANGELOG `Unreleased` entry; update all references to Bun 1.4.5 / obsolete scripts.
+- S17: "Documenta estas características en una sección de funcionalidades evaluadas y descartadas o pospuestas." (Bun.Archive, Bun.diff, Bun.Glob matcher, Bun build --dts, Bun compile).
+- S18: Validation: all commands in Phase 12 must be run and reported honestly; "No declares que una matriz de tres sistemas operativos ha pasado si únicamente has ejecutado las pruebas en uno."
+- S19: "No realices cambios cosméticos sin valor técnico." "No elimines mecanismos de compatibilidad existentes para simplificar la implementación."
+
+## Tasks
+
+- T1 (S1-S11, S19): Baseline audit + Bun 1.5.0 unification + `bunfig.toml` + migrate typecheck/lint/format + test scripts + coverage thresholds + parallel gates. Commit at end.
+- T2 (S13, S12): explicit `package.json` `files` allowlist + `scripts/package-check.mjs` verifying pack manifest; security/dedupe/license/untrusted scripts and policy docs groundwork. Depends T1.
+- T3 (S14): AST-based `scripts/node-smoke-test.mjs` over all `src/` + detector tests/fixtures. Depends T1.
+- T4 (S15): CI workflow modernization (bun 1.5.0, new gates, coverage job, security/packaging job), preserve SHA pinning/least privilege/actionlint/zizmor/matrix. Depends T1-T3.
+- T5 (S16, S17): docs: README, docs/development-toolchain.md, docs/compatibility.md, docs/architecture.md, CHANGELOG.md. Depends T1-T4.
+- T6 (S18): final full validation and report. Depends T1-T5.
+
+## Log
+
+- L1: Original user request (verbatim below) received 2026-12-22; classified Case B (file changes); uncommitted foreign changes on main and in `.worktrees/skill-autoloader-remediation` left untouched; worktree created at `.worktrees/bun-toolchain` from `c767113`.
+- L1: "Realiza una modernización integral del proyecto ... Bun 1.5.0 ... Bun debe ser la plataforma de desarrollo, testing y mantenimiento, pero el código de producción debe continuar siendo independiente del runtime Bun."

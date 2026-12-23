@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { PolicyResolver } from "../../../src/domain/services/policy-resolver.ts";
-import type { PolicyResolverContext } from "../../../src/domain/services/policy-resolver.ts";
 
 const IDENTITY = { name: "rust-development", scope: "user", source: "pi" };
 

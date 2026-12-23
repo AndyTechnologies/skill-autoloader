@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { PiSkillInventoryAdapter } from "../../../src/adapters/outbound/pi/skill-inventory.adapter.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
-import type { PiInventorySkill } from "../../../src/adapters/outbound/pi/skill-inventory.adapter.ts";
 
 const logger: LoggerPort = {
   debug: () => {},

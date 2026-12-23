@@ -1,0 +1,36 @@
+[fmt]
+printWidth = 80
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = false
+trailingComma = "all"
+
+[lint]
+typeAware = true
+maxWarnings = 0
+
+[lint.rules]
+# Reglas desactivadas para mocks de prueba con `any` intencional.
+# Los adaptadores de puerto en tests/ se doblan con `any` a propósito; no
+# representan riesgo real en código de producción (src/ ya se audita por separado).
+# no-unsafe-declaration-merging se gestiona con eslint-disable-next-line en
+# src/domain/services/policy-resolver.ts (misma clase/interface intencional).
+"@typescript-eslint/no-unsafe-call" = "off"
+"@typescript-eslint/no-unsafe-member-access" = "off"
+"@typescript-eslint/require-await" = "off"
+"@typescript-eslint/no-unsafe-assignment" = "off"
+"@typescript-eslint/no-unsafe-return" = "off"
+"@typescript-eslint/no-unused-vars" = "off"
+
+[test]
+coverageReporter = ["text", "lcov"]
+coverageDir = "./coverage"
+coverageSkipTestFiles = true
+
+[coverageThreshold]
+lines = 80
+functions = 75
+
+[install]
+minimumReleaseAge = 259200

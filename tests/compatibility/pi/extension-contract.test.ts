@@ -12,7 +12,6 @@ import { FilesystemConfigRepository } from "../../../src/adapters/outbound/files
 import { initialAutoLoaderConfig } from "../../../src/domain/value-objects/autoloader-config.ts";
 import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
 import type {
-  ExtensionAPI,
   ExtensionContext,
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";

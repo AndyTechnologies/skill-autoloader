@@ -141,9 +141,7 @@ describe("FilesystemConfigRepository", () => {
   it("rejects unsupported schema versions", async () => {
     await writeFile(
       configPath(),
-      JSON.stringify(
-        fullConfig({ schemaVersion: 2 } as unknown as AutoLoaderConfig),
-      ),
+      JSON.stringify(fullConfig({ schemaVersion: 2 })),
       { encoding: "utf8" },
     );
     const repo = new FilesystemConfigRepository();

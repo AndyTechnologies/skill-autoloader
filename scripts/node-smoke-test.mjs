@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 
 // Plain Node.js smoke test for the pi-skill-autoloader package.
 // No Bun globals or Bun APIs may be used here; this file must run under Node.
@@ -112,20 +113,134 @@ try {
   );
 }
 
-// 5. No accidental Bun globals in the source artifact.
-// The production source (src/) must not import Bun-specific modules.
+/**
+ * Strips comments and string literals from source code while preserving line
+ * breaks (so reported line/column numbers stay meaningful). This avoids false
+ * positives from Bun names appearing inside comments or strings, without
+ * depending on a full TypeScript AST (the project's typescript package is a
+ * stub without the compiler API).
+ */
+function stripCommentsAndStrings(code) {
+  return code.replace(
+    /\/\/[^\n\r]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
+    (match) => {
+      let replacement = "";
+      for (const c of match) {
+        replacement += c === "\n" ? "\n" : " ";
+      }
+      return replacement;
+    },
+  );
+}
+
+const BUN_DETECTORS = [
+  {
+    kind: "bun-module-import",
+    re: /from\s+["']bun\b/g,
+  },
+  {
+    kind: "bun-dynamic-import",
+    re: /import\s*\(\s*["']bun\b/g,
+  },
+  {
+    kind: "bun-global-property",
+    re: /\bBun\.[A-Za-z_]/g,
+  },
+  {
+    kind: "bun-global-this",
+    re: /globalThis\.Bun/g,
+  },
+  {
+    kind: "import.meta.bun",
+    re: /import\.meta\.bun/g,
+  },
+  {
+    kind: "process.versions.bun",
+    re: /process\.versions\.bun/g,
+  },
+  {
+    kind: "process.bun",
+    re: /process\.bun\b/g,
+  },
+  {
+    kind: "bun-identifier",
+    re: /\bBun\b(?!\s*\.)/g,
+  },
+];
+
+/**
+ * Production source must remain independent of the Bun runtime. Every file
+ * under src/ is scanned for forbidden Bun dependencies. Comments and string
+ * literals are stripped first so matches inside them are not reported.
+ */
+async function collectTsFiles(dir) {
+  const out = [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...(await collectTsFiles(full)));
+    } else if (entry.name.endsWith(".ts")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function lineColFromOffset(code, offset) {
+  const lines = code.slice(0, offset).split("\n");
+  return { line: lines.length - 1, character: lines[lines.length - 1].length };
+}
+
+try {
+  const SRC_DIR = new URL("../src", import.meta.url).pathname;
+  const srcFiles = await collectTsFiles(SRC_DIR);
+  for (const file of srcFiles) {
+    const source = await readFile(file, "utf8");
+    let clean;
+    try {
+      clean = stripCommentsAndStrings(source);
+    } catch (err) {
+      failures.push(
+        `cannot strip comments/strings in ${file}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      continue;
+    }
+    for (const detector of BUN_DETECTORS) {
+      detector.re.lastIndex = 0;
+      for (const match of clean.matchAll(detector.re)) {
+        const { line, character } = lineColFromOffset(clean, match.index);
+        failures.push(
+          `Bun dependency in ${file}:${line + 1}:${character + 1} (${detector.kind}: ${match[0]})`,
+        );
+      }
+    }
+  }
+} catch (error) {
+  failures.push(
+    `cannot scan src/ for Bun dependencies: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
+}
+
+// 5. No accidental Bun globals in the entry point artifact (kept for
+//    backwards compatibility with the previous smoke test).
 try {
   const entrySource = await readFile(
     new URL("../src/adapters/inbound/pi/extension.ts", import.meta.url),
     "utf8",
   );
+  const cleanEntry = stripCommentsAndStrings(entrySource);
   for (const bunGlobal of [
     "import.meta.bun",
     "Bun.",
     "from 'bun:'",
     'from "bun:"',
   ]) {
-    if (entrySource.includes(bunGlobal)) {
+    if (cleanEntry.includes(bunGlobal)) {
       failures.push(`entry point uses Bun global: ${bunGlobal}`);
     }
   }
