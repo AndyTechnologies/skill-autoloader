@@ -1,5 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Plain Node.js smoke test for the pi-skill-autoloader package.
@@ -214,7 +214,7 @@ function lineColFromOffset(code, offset) {
 }
 
 try {
-  const SRC_DIR = fileURLToPath(new URL("../src", import.meta.url));
+  const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
   const srcFiles = await collectTsFiles(SRC_DIR);
   for (const file of srcFiles) {
     const source = await readFile(file, "utf8");
