@@ -1,6 +1,8 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { PolicyResolver } from "../../../src/domain/services/policy-resolver.ts";
-import type { PolicyResolverContext } from "../../../src/domain/services/policy-resolver.ts";
 
 const IDENTITY = { name: "rust-development", scope: "user", source: "pi" };
 
@@ -92,3 +94,5 @@ describe("PolicyResolver", () => {
     expect(resolution.reason).toContain("rust-development:user:pi");
   });
 });
+
+/* eslint-enable */

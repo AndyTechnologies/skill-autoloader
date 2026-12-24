@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { ResolveSkills } from "../../../src/application/use-cases/resolve-skills.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
@@ -139,3 +142,5 @@ describe("ResolveSkills", () => {
     expect(resolved[0].reason).toContain("rust-development");
   });
 });
+
+/* eslint-enable */

@@ -1,7 +1,4 @@
-import type {
-  AutoLoaderConfig,
-  SkillConfig,
-} from "../../../application/ports/config-repository.port.ts";
+import type { AutoLoaderConfig } from "../../../application/ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../../../application/ports/config-repository.port.ts";
 import {
   initialAutoLoaderConfig,
@@ -14,7 +11,6 @@ import {
   ConfigurationVersionError,
 } from "../../../domain/errors/domain-errors.ts";
 import { parseSkillId } from "../../../domain/value-objects/skill-id.ts";
-import type { MatchRule } from "../../../domain/value-objects/match-rule.ts";
 import { validateMatchRule } from "../../../domain/value-objects/match-rule.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { promises as fs } from "node:fs";
@@ -59,7 +55,7 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
 
   async read(): Promise<AutoLoaderConfig> {
     const target = this.configPath();
-    let raw: string | null = null;
+    let raw: string | null;
     try {
       raw = await fs.readFile(target, "utf8");
     } catch (err) {
@@ -172,7 +168,7 @@ function validateConfig(doc: unknown): AutoLoaderConfig {
     );
   }
 
-  const record = doc as Record<string, unknown>;
+  const record = doc;
   const schemaVersion = record.schemaVersion;
 
   // Future-version detection (S7): anything other than the supported version
@@ -204,7 +200,7 @@ function validateConfig(doc: unknown): AutoLoaderConfig {
     skills,
     onboarding,
     preferences,
-  } as AutoLoaderConfig;
+  };
 }
 
 function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
@@ -220,7 +216,7 @@ function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
         `skill config for ${key} must be a JSON object`,
       );
     }
-    const entry = entryValue as Record<string, unknown>;
+    const entry = entryValue;
     const identity = entry.identity;
     if (
       typeof identity !== "string" ||
@@ -250,9 +246,7 @@ function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
     skills[key] = {
       identity,
       policy: entry.policy,
-      ...(entry.matchRule !== undefined
-        ? { matchRule: entry.matchRule as MatchRule }
-        : {}),
+      ...(entry.matchRule !== undefined ? { matchRule: entry.matchRule } : {}),
       ...(entry.disableModelInvocation !== undefined
         ? { disableModelInvocation: entry.disableModelInvocation }
         : {}),
@@ -267,7 +261,7 @@ function validateOnboarding(value: unknown): AutoLoaderConfig["onboarding"] {
       "configuration onboarding must be a JSON object",
     );
   }
-  const onboarding = value as Record<string, unknown>;
+  const onboarding = value;
   if (
     typeof onboarding.completed !== "boolean" ||
     typeof onboarding.dismissed !== "boolean"
@@ -285,7 +279,7 @@ function validatePreferences(value: unknown): AutoLoaderConfig["preferences"] {
       "configuration preferences must be a JSON object",
     );
   }
-  const preferences = value as Record<string, unknown>;
+  const preferences = value;
   if (typeof preferences.showLoadNotifications !== "boolean") {
     throw new CorruptConfigurationError(
       "configuration preferences.showLoadNotifications must be a boolean",

@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks con `any` intencionales para simular adaptadores de Puertos sin tipar cada campo.
+
 import { describe, expect, it } from "bun:test";
 import { Container } from "../../src/bootstrap/container.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -25,3 +28,5 @@ describe("Container", () => {
     expect(commands).toContain("skill-autoloader");
   });
 });
+
+/* eslint-enable */

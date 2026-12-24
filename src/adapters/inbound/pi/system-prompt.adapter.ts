@@ -2,7 +2,6 @@ import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillContent } from "../../../application/ports/skill-content.port.ts";
 import type { PromptInjectorPort } from "../../../application/ports/prompt-injector.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
-import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 
 /**
  * Injected skill record — the shape passed to `inject`.
@@ -41,6 +40,9 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
     this.sections = sections;
   }
 
+  // Implements PromptInjectorPort.inject (async contract). The body is
+  // synchronous by design: sections are bound externally before each call.
+  // eslint-disable-next-line @typescript-eslint/require-await
   async inject(skills: readonly InjectedSkill[]): Promise<void> {
     this.ensureSections();
     if (skills.length === 0) {
@@ -57,6 +59,8 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
     );
   }
 
+  // async per PromptInjectorPort contract; body is synchronous by design.
+  /* eslint-disable-next-line @typescript-eslint/require-await */
   async clear(): Promise<void> {
     if (this.sections) {
       delete this.sections.skill_autoloader;

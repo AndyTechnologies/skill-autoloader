@@ -23,11 +23,20 @@
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.2.0"
   },
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "semver": "^7.8.6"
+  },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "prettier": "^3.9.8",
     "typescript": "^7.1.2"
   },
+  "files": [
+    "README.md",
+    "LICENSE",
+    "docs/**",
+    "src/**"
+  ],
   "pi": {
     "extensions": [
       "./src/adapters/inbound/pi/extension.ts"
@@ -36,11 +45,20 @@
   "scripts": {
     "test": "bun test",
     "test:watch": "bun test --watch",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "test:coverage": "bun test --coverage",
+    "test:changed": "bun test --changed",
+    "test:parallel": "bun test --parallel=4",
+    "typecheck": "bun check --no-script",
+    "typecheck:tsc": "tsc --noEmit -p tsconfig.json",
+    "lint": "bun lint --no-script",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "check:boundaries": "bun run scripts/check-boundaries.ts",
-    "package:check": "node -e \"const p=require('./package.json');['name','version','type','license','repository','homepage','keywords','engines','peerDependencies','pi'].forEach(k=>{if(!(k in p))throw new Error('missing package.json field: '+k)});if(!Array.isArray(p.pi.extensions)||!p.pi.extensions.includes('./src/adapters/inbound/pi/extension.ts'))throw new Error('pi manifest extensions missing');console.log('package:check ok');\"",
-    "check": "bun run format:check && bun run typecheck && bun run check:boundaries && bun test && bun run package:check"
+    "package:check": "node scripts/package-check.mjs",
+    "check": "bun run format:check && bun run typecheck && bun run lint && bun run check:boundaries && bun test && bun run package:check",
+    "check:parallel": "bun run --parallel format:check typecheck lint check:boundaries test package:check",
+    "security:audit": "bun audit",
+    "deps:dedupe:check": "bun dedupe --check",
+    "deps:license:inventory": "bun pm licenses --json"
   }
 }

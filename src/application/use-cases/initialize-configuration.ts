@@ -1,4 +1,3 @@
-import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
 import type { AutoLoaderConfig } from "../ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../ports/config-repository.port.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";
@@ -33,7 +32,7 @@ export class InitializeConfiguration {
     const initial: AutoLoaderConfig = {
       schemaVersion: 1,
       onboarding: { completed: false, dismissed: false },
-      defaultPolicy: "optional" as ActivationPolicy,
+      defaultPolicy: "optional",
       skills: {},
       preferences: {
         showLoadNotifications: true,

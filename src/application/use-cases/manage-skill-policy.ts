@@ -23,7 +23,7 @@ export class ManageSkillPolicy {
   async execute(
     identity: SkillId,
     policy: ActivationPolicy,
-    matchRule?: MatchRule | undefined,
+    matchRule?: MatchRule,
   ): Promise<void> {
     const cfg = await this.config.read();
     const key = `${identity.name}:${identity.scope}:${identity.source}`;

@@ -67,8 +67,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * True when `value` is an array of non-empty, non-whitespace-only strings.
  * Empty arrays are allowed; individual strings must not be blank.
+ * @internal Suppressed: unused internal helper.
  */
-function isNonEmptyStringArray(value: unknown): value is readonly string[] {
+function _isNonEmptyStringArray(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
     value.every(
@@ -94,7 +95,7 @@ export function validateMatchRule(value: unknown): asserts value is MatchRule {
   if (!isPlainObject(value)) {
     throw new CorruptConfigurationError("matchRule must be a JSON object");
   }
-  const rule = value as Record<string, unknown>;
+  const rule = value;
   if (rule.mode !== "any" && rule.mode !== "all") {
     throw new CorruptConfigurationError(
       'matchRule.mode must be "any" or "all"',

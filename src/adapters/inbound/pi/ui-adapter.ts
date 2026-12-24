@@ -35,7 +35,7 @@ export class PiUiAdapter implements InteractionPort {
       }
       const index = labels.indexOf(result);
       const item = index < 0 ? undefined : options.items[index];
-      return item === undefined ? null : (item.value as T);
+      return item === undefined ? null : item.value;
     } catch {
       return null;
     }

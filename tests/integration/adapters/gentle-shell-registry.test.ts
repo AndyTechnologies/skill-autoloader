@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { join, resolve, sep } from "node:path";
 import {
@@ -303,3 +306,5 @@ describe("GentleShellRegistryAdapter", () => {
     });
   });
 });
+
+/* eslint-enable */

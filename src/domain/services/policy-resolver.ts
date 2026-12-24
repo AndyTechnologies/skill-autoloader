@@ -59,6 +59,10 @@ function isAutomaticPolicy(policy: ActivationPolicy): boolean {
  * `disable-model-invocation` is a skill-level constraint: auto `always`/
  * `match` cannot silently override it.
  */
+// Intentional same-name class/interface: the port interface `PolicyResolver`
+// is implemented by the domain service `PolicyResolver`; they are consumed
+// together through the port contract.
+/* eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging */
 export class PolicyResolver implements PolicyResolver {
   /**
    * Resolve the effective activation policy for one skill.
@@ -122,6 +126,9 @@ export class PolicyResolver implements PolicyResolver {
  * policies (S6). Implemented by the `PolicyResolver` class in this block
  * (T3).
  */
+// Intentional same-name class/interface: the port interface `PolicyResolver`
+// is implemented by the domain service `PolicyResolver`.
+/* eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging */
 export interface PolicyResolver {
   /**
    * Resolve the effective activation policy for one skill.
