@@ -25,6 +25,35 @@ const CONFIG_FILE_NAME = "skill-autoloader.json";
 const FILE_PERMISSIONS = 0o600;
 
 /**
+ * Per-process lock shared by all `FilesystemConfigRepository` instances that
+ * operate on the same config path. Serializes `write()` and `reset()` so two
+ * instances cannot silently overwrite each other within the same process.
+ *
+ * Guarantee documented honestly: this protects within a single process only.
+ * It does NOT provide multi-process safety — cross-process writers are not
+ * detected. An in-memory mutex does not equal multi-process coordination.
+ */
+const writeLocks = new Map<string, Promise<void>>();
+
+async function withLock<T>(path: string, op: () => Promise<T>): Promise<T> {
+  const held = writeLocks.get(path);
+  if (held) {
+    await held;
+  }
+  let resolveLock!: () => void;
+  const lockPromise = new Promise<void>((resolve) => {
+    resolveLock = resolve;
+  });
+  writeLocks.set(path, lockPromise);
+  try {
+    return await op();
+  } finally {
+    writeLocks.delete(path);
+    resolveLock();
+  }
+}
+
+/**
  * ConcurrentConfigurationError — the config file changed between read and
  * write (optimistic concurrency control, S7).
  *
@@ -100,75 +129,131 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
   }
 
   async write(config: AutoLoaderConfig): Promise<void> {
-    validateConfig(config);
-    const dir = resolve(getAgentDir());
-    await fs.mkdir(dir, { recursive: true });
-    const target = this.configPath();
-    const serialized = serializeConfig(config);
+    await withLock(this.configPath(), async () => {
+      validateConfig(config);
+      const dir = resolve(getAgentDir());
+      await fs.mkdir(dir, { recursive: true });
+      const target = this.configPath();
+      const serialized = serializeConfig(config);
 
-    // Optimistic concurrency control (S7): always compare the file currently on
-    // disk against `this.lastRaw`, even when `lastRaw` is null ("the file did
-    // not exist at last read").
-    // - lastRaw === null, file now exists        -> conflict
-    // - lastRaw !== null, file now missing/diff  -> conflict
-    // - lastRaw === null, file still missing     -> write normally
-    let current: string | null = null;
-    try {
-      current = await fs.readFile(target, "utf8");
-    } catch (err) {
-      const code =
-        err instanceof Object &&
-        err !== null &&
-        typeof err === "object" &&
-        "code" in err
-          ? (err as { readonly code?: string }).code
-          : undefined;
-      if (code !== "ENOENT") {
+      // Optimistic concurrency control (S7): always compare the file currently on
+      // disk against `this.lastRaw`, even when `lastRaw` is null ("the file did
+      // not exist at last read").
+      // - lastRaw === null, file now exists        -> conflict
+      // - lastRaw !== null, file now missing/diff  -> conflict
+      // - lastRaw === null, file still missing     -> write normally
+      let current: string | null = null;
+      try {
+        current = await fs.readFile(target, "utf8");
+      } catch (err) {
+        const code =
+          err instanceof Object &&
+          err !== null &&
+          typeof err === "object" &&
+          "code" in err
+            ? (err as { readonly code?: string }).code
+            : undefined;
+        if (code !== "ENOENT") {
+          throw err;
+        }
+      }
+      if (current !== this.lastRaw) {
+        throw new ConcurrentConfigurationError();
+      }
+
+      const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmp, serialized, { encoding: "utf8" });
+        try {
+          await fs.chmod(tmp, FILE_PERMISSIONS);
+        } catch {
+          // Permissions not supported on this OS: proceed with the default umask.
+        }
+        await fs.rename(tmp, target);
+      } catch (err) {
+        try {
+          await fs.unlink(tmp);
+        } catch {
+          // Best-effort cleanup of the temp file.
+        }
         throw err;
       }
-    }
-    if (current !== this.lastRaw) {
-      throw new ConcurrentConfigurationError();
-    }
 
-    const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
-    try {
-      await fs.writeFile(tmp, serialized, { encoding: "utf8" });
-      try {
-        await fs.chmod(tmp, FILE_PERMISSIONS);
-      } catch {
-        // Permissions not supported on this OS: proceed with the default umask.
-      }
-      await fs.rename(tmp, target);
-    } catch (err) {
-      try {
-        await fs.unlink(tmp);
-      } catch {
-        // Best-effort cleanup of the temp file.
-      }
-      throw err;
-    }
-
-    this.lastRaw = serialized;
+      this.lastRaw = serialized;
+    });
   }
 
   async reset(): Promise<void> {
-    const target = this.configPath();
-    try {
-      await fs.unlink(target);
-    } catch (err) {
-      const code =
-        err instanceof Object &&
-        err !== null &&
-        typeof err === "object" &&
-        "code" in err
-          ? (err as { readonly code?: string }).code
-          : undefined;
-      if (code !== "ENOENT") {
+    await withLock(this.configPath(), async () => {
+      const target = this.configPath();
+      try {
+        await fs.unlink(target);
+      } catch (err) {
+        const code =
+          err instanceof Object &&
+          err !== null &&
+          typeof err === "object" &&
+          "code" in err
+            ? (err as { readonly code?: string }).code
+            : undefined;
+        if (code !== "ENOENT") {
+          throw err;
+        }
+      }
+      this.lastRaw = null;
+    });
+  }
+
+  async initializeIfMissing(defaultConfig: AutoLoaderConfig): Promise<{
+    readonly created: boolean;
+  }> {
+    return withLock(this.configPath(), async () => {
+      let exists = false;
+      try {
+        await fs.stat(this.configPath());
+        exists = true;
+      } catch (err) {
+        const code =
+          err instanceof Object &&
+          err !== null &&
+          typeof err === "object" &&
+          "code" in err
+            ? (err as { readonly code?: string }).code
+            : undefined;
+        if (code !== "ENOENT") {
+          throw err;
+        }
+      }
+      if (exists) {
+        // Config file already exists — leave it untouched.
+        return { created: false };
+      }
+      // Write directly (do not call this.write() to avoid re-entering the lock).
+      validateConfig(defaultConfig);
+      const dir = resolve(getAgentDir());
+      await fs.mkdir(dir, { recursive: true });
+      const target = this.configPath();
+      const serialized = serializeConfig(defaultConfig);
+      const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmp, serialized, { encoding: "utf8" });
+        try {
+          await fs.chmod(tmp, FILE_PERMISSIONS);
+        } catch {
+          // Permissions not supported on this OS: proceed with the default umask.
+        }
+        await fs.rename(tmp, target);
+      } catch (err) {
+        try {
+          await fs.unlink(tmp);
+        } catch {
+          // Best-effort cleanup of the temp file.
+        }
         throw err;
       }
-    }
-    this.lastRaw = null;
+      this.lastRaw = serialized;
+      return { created: true };
+    });
   }
 }
 

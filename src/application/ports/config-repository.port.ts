@@ -36,4 +36,12 @@ export interface ConfigRepositoryPort {
   read(): Promise<AutoLoaderConfig>;
   write(config: AutoLoaderConfig): Promise<void>;
   reset(): Promise<void>;
+  /**
+   * Atomically persist `defaultConfig` only when no config file exists yet.
+   * Returns `{ created: true }` if written, `{ created: false }` if a config
+   * already existed (and was left untouched).
+   */
+  initializeIfMissing(defaultConfig: AutoLoaderConfig): Promise<{
+    readonly created: boolean;
+  }>;
 }

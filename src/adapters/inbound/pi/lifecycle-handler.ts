@@ -143,9 +143,12 @@ export class LifecycleHandler {
         (r) =>
           skillIdToString(r.skill.identity) === skillIdToString(skill.identity),
       );
+      // P2.1: propagate the *resolved* effective policy, not the discovery
+      // default (skill.policy). resolution?.policy carries the policy that
+      // ResolveSkills actually determined (configured > default).
       const reason =
         resolution?.reason ?? `activated via ${skill.policy} policy`;
-      return { reason, effectivePolicy: skill.policy };
+      return { reason, effectivePolicy: resolution?.policy ?? skill.policy };
     });
   }
 
@@ -526,6 +529,7 @@ export class LifecycleHandler {
       prompt,
       referencedFiles: [],
       contextFilePaths,
+      projectRoot: ctx?.cwd ?? undefined,
     };
   }
 

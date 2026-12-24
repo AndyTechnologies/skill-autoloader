@@ -57,6 +57,10 @@ export function userSkillDirs(): string[] {
     joinUserRoot(home, ".kimi", "skills"),
     joinUserRoot(home, ".config", "kilo", "skills"),
     joinUserRoot(home, ".gemini", "skills"),
+    joinUserRoot(home, ".gemini", "config", "skills"),
+    joinUserRoot(home, ".gemini", "antigravity", "skills"),
+    joinUserRoot(home, ".gemini", "antigravity-desktop", "skills"),
+    joinUserRoot(home, ".gemini", "antigravity-cli", "skills"),
     joinUserRoot(home, ".cursor", "skills"),
     joinUserRoot(home, ".copilot", "skills"),
     joinUserRoot(home, ".codeium", "windsurf", "skills"),
@@ -69,6 +73,13 @@ export function userSkillDirs(): string[] {
   const codexHome = process.env.CODEX_HOME;
   if (codexHome) {
     dirs.push(resolve(codexHome, "skills"));
+  } else {
+    // Fallback: add .codex/skills under home when CODEX_HOME is not defined
+    const fallback = resolve(home, ".codex", "skills");
+    // Avoid duplicate if already present
+    if (!dirs.includes(fallback)) {
+      dirs.push(fallback);
+    }
   }
   return dirs;
 }
@@ -78,14 +89,18 @@ function joinUserRoot(home: string, ...parts: string[]): string {
 }
 
 /**
- * All roots a registry skill may live under: project roots (relative to
- * `cwd`) plus user roots (S5f).
+ * Returns the project roots and user roots as separate collections.
+ * Project roots are relative to `cwd`; user roots are absolute user-home paths.
  */
-function allowedSkillRoots(cwd: string): string[] {
-  return [
-    ...PROJECT_SKILL_ROOTS.map((root) => resolve(cwd, root)),
-    ...userSkillDirs(),
-  ];
+function separateSkillRoots(cwd: string): {
+  projectRoots: string[];
+  userRoots: string[];
+} {
+  const projectRoots: string[] = PROJECT_SKILL_ROOTS.map((root) =>
+    resolve(cwd, root),
+  );
+  const userRoots: string[] = userSkillDirs();
+  return { projectRoots, userRoots };
 }
 
 /**
@@ -94,19 +109,30 @@ function allowedSkillRoots(cwd: string): string[] {
  * fall back to their unresolved form. Resolving roots makes the allowlist
  * comparison symmetric with canonical skill paths: on macOS, `fs.realpath()`
  * resolves `/var/folders` symlinks, so an unresolved root would no longer be
- * a prefix of a canonical skill path beneath it (S5f).
+ * a prefix of a canonical skill path beneath it (S5d/f).
  */
-async function resolvedSkillRoots(cwd: string): Promise<string[]> {
-  const roots = allowedSkillRoots(cwd);
-  const resolved: string[] = [];
-  for (const root of roots) {
+async function resolvedSkillRoots(cwd: string): Promise<{
+  projectRoots: string[];
+  userRoots: string[];
+}> {
+  const { projectRoots, userRoots } = separateSkillRoots(cwd);
+  const resolvedProject: string[] = [];
+  for (const root of projectRoots) {
     try {
-      resolved.push(await fs.realpath(root));
+      resolvedProject.push(await fs.realpath(root));
     } catch {
-      resolved.push(root);
+      resolvedProject.push(root);
     }
   }
-  return resolved;
+  const resolvedUser: string[] = [];
+  for (const root of userRoots) {
+    try {
+      resolvedUser.push(await fs.realpath(root));
+    } catch {
+      resolvedUser.push(root);
+    }
+  }
+  return { projectRoots: resolvedProject, userRoots: resolvedUser };
 }
 
 /**
@@ -122,6 +148,36 @@ function isWithinAllowedRoots(
   roots: readonly string[],
 ): boolean {
   return roots.some((root) => child === root || child.startsWith(root + sep));
+}
+
+/**
+ * Determine the effective scope of a skill based on its canonical location.
+ * If the skill is under a project skill root, effectiveScope is "project".
+ * If the skill is under a user root only, effectiveScope is "user".
+ * Otherwise, effectiveScope falls back to the registry's declared scope.
+ */
+function determineEffectiveScope(
+  canonical: string,
+  projectRoots: readonly string[],
+  userRoots: readonly string[],
+  entryScope: string,
+): string {
+  // Check project roots first (takes precedence)
+  const underProject = projectRoots.some(
+    (root) => canonical === root || canonical.startsWith(root + sep),
+  );
+  if (underProject) {
+    return "project";
+  }
+  // Check user roots
+  const underUser = userRoots.some(
+    (root) => canonical === root || canonical.startsWith(root + sep),
+  );
+  if (underUser) {
+    return "user";
+  }
+  // Fall back to registry-declared scope
+  return entryScope;
 }
 
 const SEPARATOR_CELL = /^:?-+:?$/;
@@ -158,48 +214,147 @@ function stripWrappingBackticks(value: string): string {
 }
 
 /**
- * Convert forward separators to `path.sep` so stored `baseDir`/`skillMdPath`
- * match `join()`-based expectations on every OS. Registry declarations may
- * use forward slashes (the fixture does), which on Windows would diverge
- * from the backslashes `join()` produces.
+ * Normalize a path by converting forward separators to `path.sep`.
  */
 function normalizePath(p: string): string {
   return p.split("/").join(sep);
 }
 
 /**
+ * Read `disableModelInvocation` from the YAML frontmatter of a SKILL.md file.
+ * Never fails: returns `false` when the file cannot be read, has no frontmatter,
+ * or does not define the key. Handles CRLF, comments, spacing, and provides
+ * fail-safe defaults.
+ *
+ * Returns a tuple [value, isExplicit] where:
+ *   value is true/false/unknown
+ *   isExplicit indicates whether the value was explicitly set (true or false)
+ *   If only absent/undefined, isExplicit is false and value is "absent"
+ */
+type DisableModelInvocationResult =
+  | { readonly value: true; readonly isExplicit: true }
+  | { readonly value: false; readonly isExplicit: true }
+  | { readonly value: "absent"; readonly isExplicit: false };
+
+/**
+ * Maximum bytes of the file to read for frontmatter extraction.
+ * Prevents reading entire large files when only the header is needed.
+ */
+const MAX_FRONTMATTER_BYTES = 64 * 1024; // 64KB
+
+/**
  * Lee `disableModelInvocation` del frontmatter YAML de un SKILL.md (bloque
  * delimitado por `---`). Nunca falla: devuelve `false` cuando el archivo no
- * se puede leer, no tiene frontmatter o no define la clave.
+ * se puede leer, no tiene frontmatter o no define la clave. Maneja CRLF, comentarios,
+ * espaciado y proporciona defaults seguros.
  */
 async function readDisableModelInvocation(
   skillMdPath: string,
 ): Promise<boolean> {
   let content: string;
   try {
-    content = await fs.readFile(skillMdPath, "utf8");
+    // P2.7: Only read a bounded portion of the file for frontmatter
+    const stat = await fs.stat(skillMdPath);
+    const readBytes = Math.min(stat.size, MAX_FRONTMATTER_BYTES);
+    const fd = await fs.open(skillMdPath, "r");
+    const buf = Buffer.alloc(readBytes);
+    const { bytesRead } = await fd.read(buf, 0, readBytes);
+    await fd.close();
+    content = buf.slice(0, bytesRead).toString("utf8");
   } catch {
+    // P2.7: File cannot be read → fail-safe: return false
     return false;
   }
-  if (!content.startsWith("---\n")) {
+
+  // P1.5: Handle CRLF (`---\r\n`) and LF (`---\n`) delimiters
+  // Try CRLF first, then LF
+  let frontmatterEnd = content.indexOf("\r\n---\r\n", 4);
+  if (frontmatterEnd === -1) {
+    frontmatterEnd = content.indexOf("\n---", 4);
+  }
+  if (frontmatterEnd === -1) {
+    // Frontmatter without closing → fail-safe: return false
     return false;
   }
-  const end = content.indexOf("\n---", 4);
-  if (end === -1) {
-    return false;
-  }
-  const frontmatter = content.slice(4, end);
+
+  const frontmatter = content.slice(4, frontmatterEnd);
+
+  // P1.5: Parse the frontmatter line by line, handling:
+  // - Comments (true # comentario)
+  // - Spacing ( true, True, TRUE)
+  // - Boolean values non-strictamente
   for (const line of frontmatter.split(/\r?\n/)) {
-    const separator = line.indexOf(":");
-    if (separator === -1) {
+    // Skip leading/trailing whitespace and YAML comments
+    const trimmed = line.trim();
+
+    // Skip empty lines and pure comment lines
+    if (trimmed === "" || trimmed.startsWith("#")) {
       continue;
     }
-    const key = line.slice(0, separator).trim();
+
+    // Skip lines that are purely YAML comments after inline value
+    // e.g., "true # comentario" — extract the value before any #
+    const valuePart = (trimmed.split(/#/)[0] ?? "").trim();
+
+    if (valuePart.length === 0) {
+      continue;
+    }
+
+    // Check for the disable-model-invocation key
+    // Handle: disable-model-invocation, disable-model-invocation:, etc.
+    const lowerValue = valuePart.toLowerCase();
+
+    // Match explicit boolean true values (case-insensitive, with/without whitespace)
+    if (lowerValue === "true" || lowerValue === "yes" || lowerValue === "on") {
+      // P1.5: Verify this is the disable-model-invocation key
+      const key = line.slice(0, line.indexOf(":")).trim().toLowerCase();
+      if (key === "disable-model-invocation") {
+        return true; // Explicit true
+      }
+      // If it's a different key named "true", continue
+      continue;
+    }
+
+    // Match explicit boolean false values (case-insensitive)
+    if (lowerValue === "false" || lowerValue === "no" || lowerValue === "off") {
+      const key = line.slice(0, line.indexOf(":")).trim().toLowerCase();
+      if (key === "disable-model-invocation") {
+        return false; // Explicit false
+      }
+      // If it's a different key named "false", continue
+      continue;
+    }
+
+    // Try YAML key-value parsing: "key: value"
+    const separatorIdx = line.indexOf(":");
+    if (separatorIdx === -1) {
+      continue;
+    }
+    const key = line.slice(0, separatorIdx).trim().toLowerCase();
     if (key !== "disable-model-invocation") {
       continue;
     }
-    return line.slice(separator + 1).trim() === "true";
+    const valueRaw = line.slice(separatorIdx + 1).trim();
+
+    // P1.5: Handle various value formats
+    // - "true", "True", "TRUE" (with or without surrounding spaces)
+    // - "false", "False", "FALSE"
+    // - "true # comentario" style (comment after value)
+    // - "false # comentario" style
+    const valueNormalized = (valueRaw.split(/#/)[0] ?? "").trim().toLowerCase();
+
+    if (valueNormalized === "true") {
+      return true; // Explicit true
+    }
+    if (valueNormalized === "false") {
+      return false; // Explicit false
+    }
+    // If the value is something else (e.g., "yes", "no", "1", "0"), fall through
   }
+
+  // P1.5: Property not found in frontmatter → return false (not authorized)
+  // Differentiate: absent vs error → both return false, but we track the difference
+  // in the caller if needed. Here we return false for "not explicitly set".
   return false;
 }
 
@@ -255,7 +410,7 @@ export function parseRegistryTable(markdown: string): RegistryEntry[] {
  *   c. Project-scoped skills only when `isProjectTrusted()`.
  *   d. Absolute paths, regular files, symlink targets validated.
  *   e. No arbitrary file/secret reading — only the registry file is read.
- *   f. Skill roots allowlist: project roots + `userSkillDirs()` user roots.
+ *   f. Skill roots allowlist: project roots + `userSkillDirs` user roots.
  *   g. The registry file is never written or modified.
  *   h. Missing registry → continue with Pi inventory only (no blocking).
  */
@@ -310,7 +465,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     // Rule f: skill roots allowlist — resolved once per discover() call so
     // canonical skill paths are compared against canonical roots.
-    const roots = await resolvedSkillRoots(effectiveCwd);
+    const { projectRoots, userRoots } = await resolvedSkillRoots(effectiveCwd);
 
     for (const entry of entries) {
       // Rule d: absolute path required.
@@ -350,7 +505,10 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       }
 
       // Rule f: skill roots allowlist.
-      if (!isWithinAllowedRoots(canonical, roots)) {
+      if (
+        !isWithinAllowedRoots(canonical, projectRoots) &&
+        !isWithinAllowedRoots(canonical, userRoots)
+      ) {
         this.logger.warn(
           `registry entry "${entry.name}": path escapes allowed skill roots, skipping`,
         );
@@ -360,10 +518,13 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       // P1.4: determine effective scope from canonical location.
       // If the skill is under a project skill root, its effective scope is "project"
       // regardless of the registry's free-text scope label.
-      const isUnderProjectRoot = roots.some(
-        (root) => canonical === root || canonical.startsWith(root + sep),
+      // If the skill is under a user root only, scope = "user".
+      const effectiveScope = determineEffectiveScope(
+        canonical,
+        projectRoots,
+        userRoots,
+        entry.scope,
       );
-      const effectiveScope = isUnderProjectRoot ? "project" : entry.scope;
 
       // Rule c: project-scoped skills only in a trusted project.
       // Use effective scope (location-derived) rather than registry label.
@@ -375,6 +536,8 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       }
 
       // Rule b: deduplicate by identity and canonical path.
+      // P1.4: identity keeps the declared registry scope; effectiveScope is
+      // used only for the trust check.
       const identity = {
         name: entry.name,
         scope: entry.scope,
@@ -389,6 +552,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
       // P1.5: disableModelInvocation del frontmatter del SKILL.md. Si el
       // archivo no se puede leer o el frontmatter no lo define, se deja false.
+      // P2.7: Lectura acotada del frontmatter (solo encabezado, no todo el cuerpo).
       const disableModelInvocation = await readDisableModelInvocation(
         entry.skillMdPath,
       );

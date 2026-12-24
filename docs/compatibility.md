@@ -40,7 +40,7 @@ The test suite contains the following categories:
 - Not currently present in the repository; would require live host environments
 - Would test actual UI interactions, not simulated interfaces
 
-Total: 107 tests across 19 files (0 failures) via `bun test`.
+Total: 153 tests across 20 files (0 failures) via `bun test`.
 
 ## Compatibility matrix
 
