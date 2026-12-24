@@ -211,6 +211,49 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     });
   }
 
+  async update<T>(
+    mutator: (config: AutoLoaderConfig) => Promise<T> | T,
+  ): Promise<{ readonly result: T; readonly config: AutoLoaderConfig }> {
+    return withLock(this.configPath(), async () => {
+      // Read the current valid config inside the lock — never a stale snapshot
+      // obtained before entering the critical section.
+      const current = await this.read();
+
+      // Run the mutator against the current config. If it throws, no write
+      // happens and the lock is released (withLock propagates the error).
+      const result = await mutator(current);
+
+      // Validate the mutated config before persisting.
+      validateConfig(current);
+
+      // Persist atomically (same path as write(): temp file + rename).
+      const dir = resolve(getAgentDir());
+      await fs.mkdir(dir, { recursive: true });
+      const target = this.configPath();
+      const serialized = serializeConfig(current);
+      const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmp, serialized, { encoding: "utf8" });
+        try {
+          await fs.chmod(tmp, FILE_PERMISSIONS);
+        } catch {
+          // Permissions not supported on this OS: proceed with the default umask.
+        }
+        await fs.rename(tmp, target);
+      } catch (err) {
+        try {
+          await fs.unlink(tmp);
+        } catch {
+          // Best-effort cleanup of the temp file.
+        }
+        throw err;
+      }
+
+      this.lastRaw = serialized;
+      return { result, config: current };
+    });
+  }
+
   async reset(): Promise<void> {
     await withLock(this.configPath(), async () => {
       const target = this.configPath();

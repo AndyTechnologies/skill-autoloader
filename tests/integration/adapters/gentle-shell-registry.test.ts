@@ -78,7 +78,7 @@ describe("GentleShellRegistryAdapter", () => {
         recursive: true,
       });
 
-      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       const skills = await adapter.discover();
       // P1.4: with a trusted project, scope: user skills under project roots
       // are effectively project-scoped and allowed. project-scoped skill is
@@ -113,7 +113,7 @@ describe("GentleShellRegistryAdapter", () => {
   it("continues with an empty list when the registry is missing", async () => {
     const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-no-registry-"));
     try {
-      const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       expect(await adapter.discover()).toEqual([]);
     } finally {
       await rm(iso, { recursive: true, force: true });
@@ -125,16 +125,14 @@ describe("GentleShellRegistryAdapter", () => {
     try {
       await writeSkillFile(iso, "project-scoped", "# project");
 
-      const untrusted = new GentleShellRegistryAdapter(
-        logger,
-        () => false,
-        iso,
-      );
-      expect((await untrusted.discover()).map((s) => s.name)).not.toContain(
-        "project-scoped",
-      );
+      const untrusted = new GentleShellRegistryAdapter(logger, iso);
+      expect(
+        (await untrusted.discover(undefined, undefined, () => false)).map(
+          (s) => s.name,
+        ),
+      ).not.toContain("project-scoped");
 
-      const trusted = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const trusted = new GentleShellRegistryAdapter(logger, iso);
       expect((await trusted.discover()).map((s) => s.name)).toContain(
         "project-scoped",
       );
@@ -160,18 +158,18 @@ describe("GentleShellRegistryAdapter", () => {
       await writeSkillFile(iso, "bypass-scope", "# user scope skill");
       await writeSkillFile(iso, "trusted-project", "# project skill");
 
-      const untrusted = new GentleShellRegistryAdapter(
-        logger,
+      const untrusted = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await untrusted.discover(
+        undefined,
+        undefined,
         () => false,
-        iso,
       );
-      const skills = await untrusted.discover();
       // bypass-scope has scope=user but is beneath a project root → effective scope is "project"
       // Since project is untrusted, it should be blocked
       expect(skills.map((s) => s.name)).not.toContain("bypass-scope");
 
       // trusted-project has scope=project and project is trusted → should be allowed
-      const trusted = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const trusted = new GentleShellRegistryAdapter(logger, iso);
       const trustedSkills = await trusted.discover();
       expect(trustedSkills.map((s) => s.name)).toContain("trusted-project");
     } finally {
@@ -194,7 +192,7 @@ describe("GentleShellRegistryAdapter", () => {
       );
       await writeSkillFile(iso, "bad-scope", "# bad scope");
 
-      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       const skills = await adapter.discover();
       // Unknown scope should be rejected
       expect(skills.map((s) => s.name)).not.toContain("bad-scope");
@@ -216,7 +214,7 @@ describe("GentleShellRegistryAdapter", () => {
       // P1.4: with an untrusted project, scope: user skills under project roots
       // are effectively project-scoped and blocked. Use trusted project for
       // deduplication test.
-      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       const skills = await adapter.discover();
       expect(skills).toHaveLength(1);
       expect(skills[0].name).toBe("dup-name");
@@ -241,7 +239,7 @@ describe("GentleShellRegistryAdapter", () => {
       await symlink(secret, join(iso, "skills", "evil-link", "SKILL.md"));
       // P1.4: use trusted project so that scope:user skills under project roots
       // are allowed (the test focuses on symlink rejection, not trust).
-      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       const skills = await adapter.discover();
       expect(skills.map((s) => s.name)).not.toContain("evil-link");
       expect(skills.map((s) => s.name).sort()).toEqual([
@@ -264,7 +262,7 @@ describe("GentleShellRegistryAdapter", () => {
       await writeSkillFile(iso, "rust-development", "# rust");
       // P1.4: use trusted project so that scope:user skills under project roots
       // are allowed (the test focuses on path validation, not trust).
-      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       const skills = await adapter.discover();
       expect(skills.map((s) => s.name)).toEqual(["rust-development"]);
       // stat follows symlinks; a broken symlink is not a regular file either
@@ -282,7 +280,7 @@ describe("GentleShellRegistryAdapter", () => {
     try {
       const registryPath = join(iso, ".atl", "skill-registry.md");
       const before = await readFile(registryPath);
-      const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       await adapter.discover();
       const after = await readFile(registryPath);
       expect(after).toEqual(before);
@@ -369,7 +367,7 @@ describe("GentleShellRegistryAdapter", () => {
 
         // P1.4: use trusted project so that scope:user skills under project roots
         // are allowed (the test focuses on table parsing, not trust).
-        const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+        const adapter = new GentleShellRegistryAdapter(logger, iso);
         const skills = await adapter.discover();
         expect(skills.map((s) => s.name).sort()).toEqual([
           "empty-description",
@@ -398,7 +396,7 @@ describe("GentleShellRegistryAdapter", () => {
       await writeSkillFile(iso, "Project-scope", "# project caps");
 
       // Trusted project so project-scoped skills would otherwise be allowed
-      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
       const skills = await adapter.discover();
 
       // Only valid-scope (user) and Project-scope (normalized to project) should pass

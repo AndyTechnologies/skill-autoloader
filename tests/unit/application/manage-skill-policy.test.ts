@@ -73,6 +73,12 @@ function makeConfigRepository(
         },
       };
     },
+    async update(
+      mutator: (config: AutoLoaderConfig) => unknown,
+    ): Promise<unknown> {
+      const result = await mutator(storedConfig);
+      return { result, config: storedConfig };
+    },
     async initializeIfMissing(): Promise<{ readonly created: boolean }> {
       return { created: false };
     },
@@ -294,6 +300,12 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
           softContextWarningCharacters: 50000,
         },
       };
+    }
+    async update(
+      mutator: (config: AutoLoaderConfig) => unknown,
+    ): Promise<unknown> {
+      const result = await mutator(this.stored);
+      return { result, config: this.stored };
     }
     async initializeIfMissing(): Promise<{ readonly created: boolean }> {
       return { created: false };

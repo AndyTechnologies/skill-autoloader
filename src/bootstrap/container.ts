@@ -11,7 +11,7 @@ import type { InteractionPort } from "../application/ports/interaction.port.ts";
 import type { LoggerPort } from "../application/ports/logger.port.ts";
 import type { Skill } from "../domain/entities/skill.ts";
 import { skillIdToString } from "../domain/value-objects/skill-id.ts";
-import type { PiInventorySkill } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
+import type { PiInventorySkill } from "../application/ports/skill-catalog.port.ts";
 import { PiSkillInventoryAdapter } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
 import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/registry.adapter.ts";
 import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
@@ -63,9 +63,17 @@ class CompositeSkillCatalog {
     private readonly logger: LoggerPort,
   ) {}
 
-  async discover(cwd?: string): Promise<readonly Skill[]> {
-    const piSkills = await this.pi.discover(cwd);
-    const registrySkills = await this.registry.discover(cwd);
+  async discover(
+    cwd?: string,
+    piSkills?: readonly PiInventorySkill[],
+    isProjectTrusted?: () => boolean,
+  ): Promise<readonly Skill[]> {
+    const piSkillsList = await this.pi.discover(cwd, piSkills);
+    const registrySkills = await this.registry.discover(
+      cwd,
+      undefined,
+      isProjectTrusted,
+    );
 
     const byIdentity = new Map<string, Skill>();
     const seenPaths = new Set<string>();
@@ -85,12 +93,12 @@ class CompositeSkillCatalog {
       }
     };
 
-    for (const skill of piSkills) add(skill);
+    for (const skill of piSkillsList) add(skill);
     for (const skill of registrySkills) add(skill);
 
     const result = [...byIdentity.values()];
     this.logger.debug(
-      `composite catalog: ${result.length} skill(s) (${piSkills.length} pi, ${registrySkills.length} registry)`,
+      `composite catalog: ${result.length} skill(s) (${piSkillsList.length} pi, ${registrySkills.length} registry)`,
     );
     return result;
   }
@@ -125,21 +133,8 @@ export class Container {
       new PiUiAdapter(ctx.ui);
     const matchEvaluator = new MatchEvaluator();
 
-    // Shared project-trust box: captured at `session_start` and read by the
-    // Gentle Shell registry adapter when discovering project-scoped skills.
-    //
-    // Assumption: Pi guarantees serial execution of lifecycle events
-    // (session_start → before_agent_start → session_shutdown) per agent.
-    // If concurrent sessions are supported, this box must be made per-session
-    // with a unique identity per lifecycle instance.
-    const projectTrust = { trusted: false };
-
     const piInventory = new PiSkillInventoryAdapter(logger);
-    const registry = GentleShellRegistryAdapter.create(
-      logger,
-      () => projectTrust.trusted,
-      "",
-    );
+    const registry = GentleShellRegistryAdapter.create(logger, "");
     const catalog = new CompositeSkillCatalog(piInventory, registry, logger);
     const contentReader = new FilesystemSkillContentReader();
     const injector = new PiSystemPromptAdapter(logger);
@@ -156,7 +151,6 @@ export class Container {
     const commandHandler = new CommandHandler();
 
     const lifecycle = new LifecycleHandler(
-      projectTrust,
       initializeConfiguration,
       discoverSkills,
       resolveSkills,
@@ -190,12 +184,11 @@ export class Container {
         const piSkills = Array.isArray(rawOptions?.skills)
           ? (rawOptions.skills as readonly PiInventorySkill[])
           : [];
-        piInventory.setPiSkills(piSkills);
 
-        // Hand the real Pi context (contextFiles, skills, cwd) to the lifecycle
-        // handler so match-rule evaluation can use the actual request context
-        // instead of only the working directory (P1.1).
-        await lifecycle.handleBeforeAgentStart(event, ctx);
+        // R1/R3: pass piSkills and project trust per-invocation — no shared state.
+        await lifecycle.handleBeforeAgentStart(event, ctx, piSkills, () =>
+          ctx.isProjectTrusted(),
+        );
         return {};
       },
     );

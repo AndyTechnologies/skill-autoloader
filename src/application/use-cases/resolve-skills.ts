@@ -8,6 +8,7 @@ import { PolicyResolver } from "../../domain/services/policy-resolver.ts";
 import type { SkillCatalogPort } from "../ports/skill-catalog.port.ts";
 import type { ConfigRepositoryPort } from "../ports/config-repository.port.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";
+import type { PiInventorySkill } from "../ports/skill-catalog.port.ts";
 
 /**
  * ResolvedSkill — a skill together with its resolved activation policy.
@@ -29,6 +30,9 @@ export interface ResolvedSkill {
  * Policy resolution delegates to the domain `PolicyResolver`, which applies
  * the configured-over-default precedence and the `disable-model-invocation`
  * guard.
+ *
+ * R1/R3: `piSkills` and `isProjectTrusted` are passed per-invocation — no
+ * shared mutable state.
  */
 export class ResolveSkills {
   constructor(
@@ -40,8 +44,10 @@ export class ResolveSkills {
   async execute(
     defaultPolicy: ActivationPolicy = DEFAULT_ACTIVATION_POLICY,
     cwd?: string,
+    piSkills?: readonly PiInventorySkill[],
+    isProjectTrusted?: () => boolean,
   ): Promise<readonly ResolvedSkill[]> {
-    const skills = await this.catalog.discover(cwd);
+    const skills = await this.catalog.discover(cwd, piSkills, isProjectTrusted);
     const cfg = await this.config.read();
     const resolver = new PolicyResolver();
     // The persisted config's defaultPolicy wins when present; otherwise the

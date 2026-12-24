@@ -32,39 +32,41 @@ export class ManageSkillPolicy {
     matchRule?: MatchRule | undefined,
     clearMatchRule?: boolean,
   ): Promise<void> {
-    const cfg = await this.config.read();
-    const key = `${identity.name}:${identity.scope}:${identity.source}`;
-    const existing = cfg.skills[key];
+    await this.config.update(async (cfg) => {
+      const key = `${identity.name}:${identity.scope}:${identity.source}`;
+      const existing = cfg.skills[key];
 
-    // Determine the effective matchRule:
-    // - clearMatchRule === true → remove matchRule (delete).
-    // - matchRule provided → validate and set.
-    // - neither → keep existing rule.
-    // undefined is never used for both "no change" and "explicit delete".
-    let effectiveMatchRule: MatchRule | undefined;
-    if (clearMatchRule === true) {
-      // Explicit delete: remove the match rule.
-      effectiveMatchRule = undefined;
-    } else if (matchRule !== undefined) {
-      validateMatchRule(matchRule);
-      effectiveMatchRule = matchRule;
-    } else if (existing?.matchRule !== undefined) {
-      effectiveMatchRule = existing.matchRule;
-    }
+      // Determine the effective matchRule:
+      // - clearMatchRule === true → remove matchRule (delete).
+      // - matchRule provided → validate and set.
+      // - neither → keep existing rule.
+      // undefined is never used for both "no change" and "explicit delete".
+      let effectiveMatchRule: MatchRule | undefined;
+      if (clearMatchRule === true) {
+        // Explicit delete: remove the match rule.
+        effectiveMatchRule = undefined;
+      } else if (matchRule !== undefined) {
+        validateMatchRule(matchRule);
+        effectiveMatchRule = matchRule;
+      } else if (existing?.matchRule !== undefined) {
+        effectiveMatchRule = existing.matchRule;
+      }
 
-    const next: SkillConfig = {
-      identity: key,
-      policy,
-      ...(effectiveMatchRule !== undefined
-        ? { matchRule: effectiveMatchRule }
-        : {}),
-      ...(existing?.disableModelInvocation !== undefined
-        ? { disableModelInvocation: existing.disableModelInvocation }
-        : {}),
-    };
-    cfg.skills[key] = next;
-    await this.config.write(cfg);
-    this.logger.info(`policy updated for ${key}: ${policy}`);
+      const next: SkillConfig = {
+        identity: key,
+        policy,
+        ...(effectiveMatchRule !== undefined
+          ? { matchRule: effectiveMatchRule }
+          : {}),
+        ...(existing?.disableModelInvocation !== undefined
+          ? { disableModelInvocation: existing.disableModelInvocation }
+          : {}),
+      };
+      cfg.skills[key] = next;
+    });
+    this.logger.info(
+      `policy updated for ${identity.name}:${identity.scope}:${identity.source}: ${policy}`,
+    );
   }
 
   /**
@@ -75,40 +77,46 @@ export class ManageSkillPolicy {
    * - `matchRule` provided validates and sets the rule.
    * - neither keeps the existing rule unchanged.
    *
-   * This avoids overwriting a concurrently-changed policy because it never
-   * writes the `policy` field.
+   * Uses the atomic `config.update()` so concurrent updates cannot lose
+   * each other's changes. Never overwrites the `policy` field.
    */
   async updateMatchRule(
     identity: SkillId,
     matchRule?: MatchRule | undefined,
     clearMatchRule?: boolean,
   ): Promise<void> {
-    const cfg = await this.config.read();
-    const key = `${identity.name}:${identity.scope}:${identity.source}`;
-    const existing = cfg.skills[key];
+    await this.config.update(async (cfg) => {
+      const key = `${identity.name}:${identity.scope}:${identity.source}`;
+      const existing = cfg.skills[key];
 
-    let effectiveMatchRule: MatchRule | undefined;
-    if (clearMatchRule === true) {
-      effectiveMatchRule = undefined;
-    } else if (matchRule !== undefined) {
-      validateMatchRule(matchRule);
-      effectiveMatchRule = matchRule;
-    } else if (existing?.matchRule !== undefined) {
-      effectiveMatchRule = existing.matchRule;
-    }
+      let effectiveMatchRule: MatchRule | undefined;
+      if (clearMatchRule === true) {
+        effectiveMatchRule = undefined;
+      } else if (matchRule !== undefined) {
+        validateMatchRule(matchRule);
+        effectiveMatchRule = matchRule;
+      } else if (existing?.matchRule !== undefined) {
+        effectiveMatchRule = existing.matchRule;
+      }
 
-    const next: SkillConfig = {
-      identity: key,
-      policy: existing?.policy ?? "optional",
-      ...(effectiveMatchRule !== undefined
-        ? { matchRule: effectiveMatchRule }
-        : {}),
-      ...(existing?.disableModelInvocation !== undefined
-        ? { disableModelInvocation: existing.disableModelInvocation }
-        : {}),
-    };
-    cfg.skills[key] = next;
-    await this.config.write(cfg);
-    this.logger.info(`match rule updated for ${key}`);
+      const next: SkillConfig = {
+        identity: key,
+        // P2.3: Preserve the existing individual policy. When none exists,
+        // fall back to the config's defaultPolicy so ResolveSkills applies
+        // the same effective default — never force "optional" which would
+        // silently change behavior.
+        policy: existing?.policy ?? cfg.defaultPolicy,
+        ...(effectiveMatchRule !== undefined
+          ? { matchRule: effectiveMatchRule }
+          : {}),
+        ...(existing?.disableModelInvocation !== undefined
+          ? { disableModelInvocation: existing.disableModelInvocation }
+          : {}),
+      };
+      cfg.skills[key] = next;
+    });
+    this.logger.info(
+      `match rule updated for ${identity.name}:${identity.scope}:${identity.source}`,
+    );
   }
 }

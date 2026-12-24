@@ -33,6 +33,12 @@ class MockConfigRepository implements ConfigRepositoryPort {
   async write(): Promise<void> {
     return;
   }
+  async update<T>(
+    _mutator: (config: AutoLoaderConfig) => Promise<T> | T,
+  ): Promise<{ result: T; config: AutoLoaderConfig }> {
+    const result = await _mutator(this.config);
+    return { result, config: this.config };
+  }
   async reset(): Promise<void> {
     return;
   }
@@ -43,7 +49,11 @@ class MockConfigRepository implements ConfigRepositoryPort {
 
 class MockCatalog implements SkillCatalogPort {
   constructor(readonly skills: readonly Skill[]) {}
-  async discover(): Promise<readonly Skill[]> {
+  async discover(
+    _cwd?: string,
+    _piSkills?: readonly any[],
+    _isProjectTrusted?: () => boolean,
+  ): Promise<readonly Skill[]> {
     return this.skills;
   }
 }
@@ -63,13 +73,12 @@ class MockContent implements SkillContentPort {
 class MockInjector implements PromptInjectorPort {
   injected: any[] = [];
   sections: Record<string, string> = {};
-  bindSections(s: Record<string, string>): void {
-    this.sections = s;
-  }
-  async inject(skills: any[]): Promise<void> {
+  async inject(sections: Record<string, string>, skills: any[]): Promise<void> {
+    this.sections = sections;
     this.injected = skills;
   }
-  async clear(): Promise<void> {
+  async clear(sections: Record<string, string>): Promise<void> {
+    this.sections = sections;
     return;
   }
 }
@@ -128,7 +137,6 @@ function buildLifecycle(
   const matchEvaluator = new MatchEvaluator(); // REAL implementation
 
   const lifecycle = new LifecycleHandler(
-    { trusted: true },
     initConfig,
     discoverSkills,
     resolveSkills,

@@ -1,5 +1,6 @@
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillCatalogPort } from "../../../application/ports/skill-catalog.port.ts";
+import type { PiInventorySkill } from "../../../application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../../domain/value-objects/activation-policy.ts";
 import {
@@ -448,20 +449,27 @@ export function parseRegistryTable(markdown: string): RegistryEntry[] {
 export class GentleShellRegistryAdapter implements SkillCatalogPort {
   private constructor(
     private readonly logger: LoggerPort,
-    private readonly isProjectTrusted: () => boolean,
     private readonly cwd: string,
+    private readonly isProjectTrusted?: () => boolean,
   ) {}
 
   static create(
     logger: LoggerPort,
-    isProjectTrusted: () => boolean,
     cwd: string,
+    isProjectTrusted?: () => boolean,
   ) {
-    return new GentleShellRegistryAdapter(logger, isProjectTrusted, cwd);
+    return new GentleShellRegistryAdapter(logger, cwd, isProjectTrusted);
   }
 
-  async discover(cwd?: string): Promise<readonly Skill[]> {
+  async discover(
+    cwd?: string,
+    _piSkills?: readonly PiInventorySkill[],
+    isProjectTrusted?: () => boolean,
+  ): Promise<readonly Skill[]> {
     const effectiveCwd = cwd ?? this.cwd;
+    const trusted = isProjectTrusted
+      ? isProjectTrusted()
+      : (this.isProjectTrusted?.() ?? true);
     let raw: string;
     try {
       raw = await fs.readFile(resolve(effectiveCwd, REGISTRY_FILE), "utf8");
@@ -567,7 +575,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
       // Rule c: project-scoped skills only in a trusted project.
       // Use effective scope (location-derived) rather than registry label.
-      if (effectiveScope === "project" && !this.isProjectTrusted()) {
+      if (effectiveScope === "project" && !trusted) {
         this.logger.warn(
           `registry entry "${entry.name}": project-scoped skill in untrusted project, skipping`,
         );
@@ -591,11 +599,13 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
       // P1.5: disableModelInvocation del frontmatter del SKILL.md.
       // P2.7: Lectura acotada del frontmatter (solo encabezado, no todo el cuerpo).
-      // Fail-safe: only `enabled` disables automatic invocation; absent/invalid/error
-      // all mean "not disabled" (skill follows its configured/automatic policy).
-      const disableModelInvocation = isDisableModelInvocationEnabled(
-        await readDisableModelInvocation(entry.skillMdPath),
-      );
+      // Fail-safe: `enabled` disables automatic invocation; `absent` does not
+      // (skill follows its configured/automatic policy); `invalid` (malformed,
+      // unreadable, ambiguous) MUST disable automatic invocation — an invalid
+      // value must never silently enable auto-invocation.
+      const dmi = await readDisableModelInvocation(entry.skillMdPath);
+      const disableModelInvocation =
+        dmi.kind === "enabled" || dmi.kind === "invalid";
 
       skills.push({
         identity,

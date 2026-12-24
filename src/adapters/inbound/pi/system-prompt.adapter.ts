@@ -22,16 +22,14 @@ export type InjectedSkill = {
  * PiSystemPromptAdapter — injects loaded skills into the Pi system prompt
  * exclusively via `event.systemPromptOptions.sections.skill_autoloader` (S4).
  *
- * The `before_agent_start` inbound adapter binds the current event's mutable
- * sections via `bindSections()` before calling `inject()`/`clear()` (the port
- * exposes no event parameter, so per-event state is handed in explicitly).
+ * R3: no shared mutable state. `sections` is passed per-invocation to
+ * `inject()`/`clear()` — the adapter never stores event sections between calls.
  *
  * Never touches `systemPrompt`, `forceSystemPrompt` or `appendSystemPrompt`;
  * never rewrites gentle-shell instructions or other extensions' sections —
  * only the `skill_autoloader` key is set or removed.
  */
 export class PiSystemPromptAdapter implements PromptInjectorPort {
-  private sections: Record<string, string> | null = null;
   private readonly logger: LoggerPort;
 
   constructor(logger: LoggerPort) {
@@ -39,42 +37,38 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
   }
 
   /**
-   * Binds the mutable prompt sections of the current `before_agent_start`
-   * event. Called by the Pi inbound adapter before each inject/clear pass.
+   * Inject the selected skills' instructions into the `skill_autoloader`
+   * section of the current event's sections.
+   *
+   * `sections` is the mutable sections map of the current `before_agent_start`
+   * event (passed per-invocation — no shared state).
    */
-  bindSections(sections: Record<string, string>): void {
-    this.sections = sections;
-  }
-
-  async inject(skills: readonly InjectedSkill[]): Promise<void> {
-    this.ensureSections();
+  async inject(
+    sections: Record<string, string>,
+    skills: readonly InjectedSkill[],
+  ): Promise<void> {
     if (skills.length === 0) {
       // No skills selected: remove only the skill_autoloader section.
-      delete this.sections!.skill_autoloader;
+      delete sections.skill_autoloader;
       this.logger.debug(
         "removed skill_autoloader section (no skills selected)",
       );
       return;
     }
-    this.sections!.skill_autoloader = buildInstructions(skills);
+    sections.skill_autoloader = buildInstructions(skills);
     this.logger.debug(
       `injected ${skills.length} skill(s) into skill_autoloader section`,
     );
   }
 
-  async clear(): Promise<void> {
-    if (this.sections) {
-      delete this.sections.skill_autoloader;
-      this.logger.debug("cleared skill_autoloader section");
-    }
-  }
-
-  private ensureSections(): void {
-    if (!this.sections) {
-      throw new Error(
-        "PiSystemPromptAdapter: no system prompt sections bound; call bindSections before inject",
-      );
-    }
+  /**
+   * Remove only the skill_autoloader section when no skills are selected.
+   *
+   * `sections` is the mutable sections map of the current event.
+   */
+  async clear(sections: Record<string, string>): Promise<void> {
+    delete sections.skill_autoloader;
+    this.logger.debug("cleared skill_autoloader section");
   }
 }
 

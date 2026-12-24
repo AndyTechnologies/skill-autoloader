@@ -13,6 +13,7 @@ import {
   PathOps,
 } from "../../../application/services/match-evaluator.ts";
 import type { ResolvedSkill } from "../../../application/use-cases/resolve-skills.ts";
+import type { PiInventorySkill } from "../../../application/ports/skill-catalog.port.ts";
 import { DiscoverSkills } from "../../../application/use-cases/discover-skills.ts";
 import { InitializeConfiguration } from "../../../application/use-cases/initialize-configuration.ts";
 import { LoadSkills } from "../../../application/use-cases/load-skills.ts";
@@ -51,10 +52,8 @@ type ManagementChoice =
  */
 export class LifecycleHandler {
   private readonly matchEvaluator: MatchEvaluator;
-  private projectTrust: boolean;
 
   constructor(
-    private readonly projectTrustBox: { trusted: boolean },
     private readonly initializeConfiguration: InitializeConfiguration,
     private readonly discoverSkills: DiscoverSkills,
     private readonly resolveSkills: ResolveSkills,
@@ -69,12 +68,6 @@ export class LifecycleHandler {
     private readonly logger: LoggerPort,
   ) {
     this.matchEvaluator = matchEvaluator;
-    this.projectTrust = projectTrustBox.trusted;
-  }
-
-  /** Current project trust, captured at `session_start` from `ctx.isProjectTrusted()`. */
-  isProjectTrusted(): boolean {
-    return this.projectTrust;
   }
 
   /** Builds an `InteractionPort` from the `ctx.ui` of the current invocation. */
@@ -83,9 +76,9 @@ export class LifecycleHandler {
   }
 
   async handleSessionStart(ctx: ExtensionContext): Promise<void> {
-    this.projectTrust = ctx.isProjectTrusted();
-    this.projectTrustBox.trusted = this.projectTrust;
-    this.logger.debug("session_start: project trust =", this.projectTrust);
+    // R3: project trust is read per-invocation from ctx, not stored in a
+    // shared box. No cross-invocation state is kept.
+    this.logger.debug("session_start: project trust =", ctx.isProjectTrusted());
 
     try {
       await this.initializeConfiguration.execute();
@@ -103,6 +96,8 @@ export class LifecycleHandler {
   async handleBeforeAgentStart(
     event: unknown,
     ctx?: ExtensionContext,
+    piSkills?: readonly PiInventorySkill[],
+    isProjectTrusted?: () => boolean,
   ): Promise<void> {
     const e = event as unknown as
       | {
@@ -122,14 +117,21 @@ export class LifecycleHandler {
       );
       return;
     }
-    // Bind first so `loadSkills` (which calls `injector.inject`) can inject.
-    this.injector.bindSections(sections);
+    // R3: sections passed per-invocation to injector.inject() — no bindSections.
+
+    // R1: piSkills passed per-invocation to discoverSkills — no shared inventory.
+    const trusted = isProjectTrusted ? isProjectTrusted() : false;
 
     let resolved: readonly ResolvedSkill[] = [];
     try {
       // P2.4: configuration errors (corrupt JSON, future version, etc.) must
       // not fail the agent start. Log and continue with no skills selected.
-      resolved = await this.resolveSkills.execute(undefined, ctx?.cwd);
+      resolved = await this.resolveSkills.execute(
+        undefined,
+        ctx?.cwd,
+        piSkills,
+        () => trusted,
+      );
     } catch (err) {
       this.logger.error(
         "before_agent_start: skill resolution failed; continuing without skills",
@@ -141,7 +143,7 @@ export class LifecycleHandler {
       .filter((resolution) => this.isSelected(resolution, matchContext))
       .map((resolution) => resolution.skill);
 
-    await this.loadSkills.execute(selected, (skill) => {
+    await this.loadSkills.execute(sections, selected, (skill) => {
       const resolution = resolved.find(
         (r) =>
           skillIdToString(r.skill.identity) === skillIdToString(skill.identity),

@@ -249,13 +249,15 @@ describe("Pi extension contract", () => {
     };
 
     const handler = new LifecycleHandler(
-      { trusted: false },
       initializeConfiguration,
       new FakeCatalog(),
       new FakeResolveSkills(),
       new FakeLoadSkills(),
       new FakeManageSkillPolicy(),
-      { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+      {
+        inject: async (_sections: any, skills: any) => {},
+        clear: async (_sections: any) => {},
+      },
       (_ctx: ExtensionContext) => new PiUiAdapter(ui),
       new MatchEvaluator(),
       configRepository,
@@ -291,13 +293,15 @@ describe("Pi extension contract", () => {
     } as unknown as ExtensionUIContext;
 
     const handler = new LifecycleHandler(
-      { trusted: false },
       initializeConfiguration,
       new FakeCatalog(),
       new FakeResolveSkills(),
       new FakeLoadSkills(),
       new FakeManageSkillPolicy(),
-      { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+      {
+        inject: async (_sections: any, skills: any) => {},
+        clear: async (_sections: any) => {},
+      },
       (_ctx: ExtensionContext) => new PiUiAdapter(ui),
       new MatchEvaluator(),
       configRepository,

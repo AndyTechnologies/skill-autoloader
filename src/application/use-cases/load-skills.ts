@@ -28,6 +28,7 @@ export class LoadSkills {
   ) {}
 
   async execute(
+    sections: Record<string, string>,
     skills: readonly Skill[],
     reasonFor: (skill: Skill) => {
       reason: string;
@@ -52,6 +53,7 @@ export class LoadSkills {
       });
     }
     await this.injector.inject(
+      sections,
       loaded.map((l) => ({
         skill: l.skill,
         content: l.content,

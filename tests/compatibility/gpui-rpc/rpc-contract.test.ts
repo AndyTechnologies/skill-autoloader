@@ -89,13 +89,15 @@ function handlerWith(
   createInteraction: (ctx: ExtensionContext) => InteractionPort,
 ): LifecycleHandler {
   return new LifecycleHandler(
-    { trusted: false },
     new InitializeConfiguration(new FilesystemConfigRepository(), logger),
     new FakeCatalog(),
     new FakeResolveSkills(),
     new FakeLoadSkills(),
     new FakeManageSkillPolicy(),
-    { bindSections: () => {}, inject: async () => {}, clear: async () => {} },
+    {
+      inject: async (_sections: any, skills: any) => {},
+      clear: async (_sections: any) => {},
+    },
     createInteraction,
     new MatchEvaluator(),
     new FilesystemConfigRepository(),

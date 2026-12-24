@@ -93,6 +93,13 @@ export class MatchEvaluator {
           const fullPath = pathOps.isAbsolutePath(p)
             ? p
             : pathOps.resolvePath(projectRoot, p);
+          // P1.2: A path on a different volume/UNC than the project root can
+          // never be relativized to a meaningful project-relative path. If
+          // path.win32.relative() returns the absolute path (cross-volume), it
+          // bypasses the ".." prefix check below. Reject such paths upfront.
+          if (!pathOps.sameVolumeOrRoot(projectRoot, fullPath)) {
+            return null;
+          }
           const rel = pathOps.relativePath(projectRoot, fullPath);
           // Normalize backslashes to forward slashes so the glob engine
           // (which uses / separators) works on Windows paths too.
@@ -256,5 +263,58 @@ export class PathOps {
 
   relativePath(from: string, to: string): string {
     return this.relative(from, to);
+  }
+
+  /**
+   * Returns true when `from` and `to` share the same volume/root space, so a
+   * relative path between them is meaningful.
+   *
+   * - POSIX: always true (single root /).
+   * - Windows: same drive letter (case-insensitive) or same UNC server+share.
+   * Different volumes (C: vs D:) or different UNC servers/shares cannot produce
+   * a meaningful relative path, and a path.globs evaluation against them must
+   * never match.
+   */
+  sameVolumeOrRoot(from: string, to: string): boolean {
+    if (PathOps.isWindowsPath(from) || PathOps.isWindowsPath(to)) {
+      // Both must be Windows paths on the same volume.
+      const fDrive = this.windowsVolumeKey(from);
+      const tDrive = this.windowsVolumeKey(to);
+      if (!fDrive || !tDrive) {
+        return false;
+      }
+      return fDrive === tDrive;
+    }
+    // Mixed Windows/POSIX: never the same volume space.
+    if (PathOps.isWindowsPath(from) || PathOps.isWindowsPath(to)) {
+      return false;
+    }
+    return true;
+  }
+
+  private windowsVolumeKey(p: string): string | null {
+    // Drive letter: C:\... or C:/...
+    const driveMatch = p.match(/^([a-zA-Z]):[\\/]/);
+    if (driveMatch?.[1]) {
+      return driveMatch[1].toUpperCase();
+    }
+    // UNC: \\server\share\... → server+share key
+    if (p.startsWith("\\\\")) {
+      const rest = p.slice(2);
+      const sepIdx = rest.search(/[\\/]/);
+      if (sepIdx === -1) {
+        return null;
+      }
+      const server = rest.slice(0, sepIdx);
+      const afterShare = rest.slice(sepIdx + 1);
+      const shareEnd = afterShare.search(/[\\/]/);
+      const share =
+        shareEnd === -1 ? afterShare : afterShare.slice(0, shareEnd);
+      if (!server || !share) {
+        return null;
+      }
+      return `unc:${server.toLowerCase()}/${share.toLowerCase()}`;
+    }
+    return null;
   }
 }
