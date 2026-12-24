@@ -1,5 +1,3 @@
-import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
-import { initialAutoLoaderConfig } from "../../domain/value-objects/autoloader-config.ts";
 import type { AutoLoaderConfig } from "../ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../ports/config-repository.port.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";

@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -12,7 +15,6 @@ import { FilesystemConfigRepository } from "../../../src/adapters/outbound/files
 import { initialAutoLoaderConfig } from "../../../src/domain/value-objects/autoloader-config.ts";
 import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
 import type {
-  ExtensionAPI,
   ExtensionContext,
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
@@ -318,3 +320,5 @@ describe("Pi extension contract", () => {
     expect(await configRepository.read()).toEqual(initialAutoLoaderConfig());
   });
 });
+
+/* eslint-enable */

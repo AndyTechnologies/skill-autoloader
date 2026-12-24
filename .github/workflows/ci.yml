@@ -38,8 +38,14 @@ jobs:
       - name: Format check
         run: bun run format:check
 
-      - name: Typecheck
+      - name: Lint (Bun linter, type-aware)
+        run: bun run lint
+
+      - name: Typecheck (Bun checker)
         run: bun run typecheck
+
+      - name: Typecheck (tsc reference)
+        run: bun run typecheck:tsc
 
       - name: Boundary checks (hexagonal architecture)
         run: bun run check:boundaries
@@ -79,3 +85,57 @@ jobs:
 
       - name: Run zizmor
         run: zizmor .github/workflows/
+
+  coverage:
+    name: Coverage and thresholds
+    needs: lint-and-quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun ci
+
+      - name: Run full test suite with coverage
+        run: bun run test:coverage
+
+  security-and-packaging:
+    name: Security audit, dedupe, licenses and package
+    needs: lint-and-quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun ci
+
+      - name: Dependency audit (fails if advisories unreachable or vulnerabilities found)
+        run: bun run security:audit
+
+      - name: Dedupe check (fails if duplicate versions found)
+        run: bun run deps:dedupe:check
+
+      - name: License inventory
+        run: bun pm licenses --json
+
+      - name: Untrusted dependencies review
+        run: bun pm untrusted
+
+      - name: Distributable package content check (dry-run, no scripts)
+        run: bun pm pack --dry-run --ignore-scripts

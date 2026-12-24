@@ -74,6 +74,22 @@ Pi Extension Adapter
 
 `Container.build()` registers `session_start`, `before_agent_start` and the `skill-autoloader` command. `session_shutdown` is intentionally **not** registered: the composition holds no watchers, servers, processes or timers, so there are no resources to close. It loads in plain Pi without Gentle Shell.
 
+## Runtime Independence
+
+**Bun is a development toolchain, not a production runtime dependency.**
+
+Bun 1.5.0 is used for development, testing, formatting, linting, type checking,
+packaging, and CI. The extension's production code (`src/`) imports no Bun
+APIs (`Bun.*`, `bun:*`, `import.meta.bun`, `Bun.file()`, `Bun.write()`,
+`Bun.Glob`, `Bun.Archive`, `Bun.diff`, etc.) and uses only Node.js-standard
+APIs (`node:fs`, `node:path`, …). The runtime of production is Node.js 22.19+
+(`engines.node >= 22.19.0`).
+
+This is enforced by `scripts/node-smoke-test.mjs`, which scans every file under
+`src/` (via comment/string-stripped source scan to avoid false positives in
+comments or strings) and fails on any Bun dependency. Bun tooling never runs in
+the production extension path.
+
 ## Execution flow
 
 ### `session_start`

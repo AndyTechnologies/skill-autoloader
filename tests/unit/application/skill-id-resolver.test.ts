@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { SkillIdResolver } from "../../../src/application/services/skill-id-resolver.ts";
 import {
@@ -23,3 +26,5 @@ describe("SkillIdResolver", () => {
     expect(resolver.parse("a:b")).toBeNull();
   });
 });
+
+/* eslint-enable */

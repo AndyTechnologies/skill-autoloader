@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { PiSkillInventoryAdapter } from "../../../src/adapters/outbound/pi/skill-inventory.adapter.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
@@ -91,3 +94,5 @@ describe("PiSkillInventoryAdapter", () => {
     expect(await adapter.discover()).toEqual([]);
   });
 });
+
+/* eslint-enable */

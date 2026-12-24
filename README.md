@@ -208,33 +208,71 @@ Known limitation: RDD native review is blocked by a degraded provider and is doc
 
 ## Testing and development
 
+Bun 1.5.0 is the development toolchain (testing, formatting, linting, type
+checking, packaging, CI). The extension itself runs on Node.js 22.19+ and does
+not depend on Bun at runtime — see `docs/compatibility.md` and
+`docs/development-toolchain.md`.
+
 ```sh
+# Install dependencies (frozen lockfile)
+bun ci
+
 # Run the full test suite (Bun)
 bun test
 
 # Watch mode
 bun test --watch
 
-# Typecheck
+# Run only tests affected by changes (import graph)
+bun run test:changed
+
+# Run tests in parallel (4 workers)
+bun run test:parallel
+
+# Full suite with coverage (text + lcov)
+bun run test:coverage
+
+# Type check (Bun checker)
 bun run typecheck
+
+# Type check reference (tsc)
+bun run typecheck:tsc
+
+# Format
+bun run format
 
 # Format check
 bun run format:check
 
+# Lint (Bun linter, type-aware)
+bun run lint
+
 # Hexagonal boundary checks
 bun run check:boundaries
 
-# Package metadata check
+# Package content check
 bun run package:check
 
-# All quality gates
+# All quality gates (sequential)
 bun run check
+
+# All quality gates (parallel, read-only checks)
+bun run check:parallel
+
+# Dependency audit
+bun run security:audit
+
+# Dedupe check
+bun run deps:dedupe:check
+
+# License inventory
+bun run deps:license:inventory
 
 # Node.js smoke test (Node 22.19+, no Bun globals in src/)
 node scripts/node-smoke-test.mjs
 ```
 
-CI runs `bun ci`, `format:check`, `typecheck`, `check:boundaries`, `test`, `package:check` plus `actionlint` and `zizmor` on Ubuntu, macOS and Windows.
+CI runs `bun ci`, `format:check`, `lint`, `typecheck`, `check:boundaries`, `test`, `package:check` on Ubuntu, macOS and Windows, plus a separate Ubuntu coverage job (`bun run test:coverage`, text + lcov, thresholds enforced) and a security/packaging job (`bun audit`, `bun dedupe --check`, `bun pm licenses --json`, `bun pm untrusted`, `bun pm pack --dry-run --ignore-scripts`), with `actionlint` and `zizmor`.
 
 ## Contribution
 

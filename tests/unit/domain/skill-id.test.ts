@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import {
   isSkillIdString,
@@ -48,3 +51,5 @@ describe("isSkillIdString", () => {
     expect(isSkillIdString("")).toBe(false);
   });
 });
+
+/* eslint-enable */

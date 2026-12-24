@@ -3,7 +3,7 @@ import type { SkillContent } from "../../../application/ports/skill-content.port
 import type { SkillContentPort } from "../../../application/ports/skill-content.port.ts";
 import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 import { SkillContentReadError } from "../../../domain/errors/domain-errors.ts";
-import { promises as fs, type Stats } from "node:fs";
+import { promises as fs } from "node:fs";
 
 /**
  * YAML frontmatter marker: a leading `---` block at the very start of the file.

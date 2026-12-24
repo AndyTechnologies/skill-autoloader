@@ -71,6 +71,17 @@ AutoLoader's interaction with this native inventory:
 - **`disabled` in AutoLoader** means the skill is not auto-loaded through AutoLoader. It does not remove the skill from Pi's native inventory or affect Pi's handling of `disableModelInvocation`.
 - **No duplicate injection.** AutoLoader does not re-inject a skill that is already present in Pi's native inventory unless the user explicitly configures it through AutoLoader. Each skill's instructions appear at most once in the system prompt.
 
+## Bun as development toolchain only
+
+Bun 1.5.0 is used for development and verification (testing, formatting,
+linting, type checking, packaging, CI). **The extension does not need Bun to
+run**: production code uses only Node.js-compatible APIs (`node:fs`,
+`node:path`, etc.), imports no `bun:*` or `Bun.*` APIs, and the runtime is
+Node.js 22.19+ (`engines.node`). The Node.js smoke test
+(`scripts/node-smoke-test.mjs`) scans all of `src/` and enforces this
+separation. Integrations are validated through their contracts and tests
+(see compatibility matrix above).
+
 ## Known limitation
 
 **RDD native review is blocked by a degraded provider.** This is a documented limitation of the MVP, not an implemented feature. It does not affect the compatibility matrix above.

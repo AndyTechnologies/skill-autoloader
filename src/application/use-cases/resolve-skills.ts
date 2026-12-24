@@ -1,5 +1,4 @@
 import type { Skill } from "../../domain/entities/skill.ts";
-import type { SkillId } from "../../domain/value-objects/skill-id.ts";
 import { skillIdToString } from "../../domain/value-objects/skill-id.ts";
 import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../domain/value-objects/activation-policy.ts";

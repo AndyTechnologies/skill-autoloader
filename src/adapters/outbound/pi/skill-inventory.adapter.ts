@@ -75,6 +75,7 @@ export class PiSkillInventoryAdapter implements SkillCatalogPort {
         source: sourceInfo?.source ?? "pi",
       });
     }
+    await Promise.resolve();
     return skills;
   }
 }

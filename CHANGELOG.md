@@ -4,6 +4,22 @@ All notable changes to Skill AutoLoader are documented in this file.
 
 ## [Unreleased]
 
+### Toolchain modernization (Bun 1.5.0)
+
+- Pinned Bun 1.5.0 in `.bun-version` and all GitHub Actions workflows (was 1.4.5).
+- Added `bunfig.toml` with formatter (`[fmt]`), type-aware linter (`[lint]`), coverage (`[test]`), coverage thresholds (80% lines / 75% functions per file), and minimum release age (`[install] minimumReleaseAge = 259200`).
+- Replaced Prettier 3 with Bun formatter (`bun fmt` / `bun fmt --check`) after compatibility validation.
+- Replaced `tsc` with Bun Checker as primary typecheck (`bun check --no-script`); `typecheck:tsc` kept as reference; TypeScript retained for editor support.
+- Added Bun linter (`bun lint --no-script --type-aware`); local, justified rule exceptions documented in `bunfig.toml`.
+- Added test scripts: `test:coverage`, `test:changed`, `test:parallel`; `test` and `test:watch` preserved.
+- Added quality-gate script `check:parallel` (`bun run --parallel` for read-only checks); sequential `check` preserved.
+- Added security scripts: `security:audit` (`bun audit`), `deps:dedupe:check` (`bun dedupe --check`), `deps:license:inventory` (`bun pm licenses --json`).
+- Added explicit `files` allowlist in `package.json` (`README.md`, `LICENSE`, `src/**`) and `scripts/package-check.mjs` to verify pack contents.
+- Extended `scripts/node-smoke-test.mjs` to scan all of `src/` for forbidden Bun dependencies (AST-equivalent comment/string-stripped scan).
+- Reviewed `trustedDependencies`: no indiscriminate authorization (`protobufjs` transitive `postinstall` not authorized — no evidence of necessity).
+- Updated GitHub Actions: Bun 1.5.0, new lint/typecheck/coverage/security-packaging jobs; SHA pinning, least privilege, `persist-credentials: false`, concurrency, `actionlint`, `zizmor`, and the 3-OS matrix preserved.
+- Updated `README.md`; added `docs/development-toolchain.md`; updated `docs/compatibility.md` (Bun is dev-only); added Runtime Independence rule to `docs/architecture.md`.
+
 ### Remediation P1.1–P2.10, R1–R5
 
 - **P1.1**: Context file path resolution fixed — `path.resolve(cf.path, contextRoot)` argument order corrected; absolute paths preserved as-is, relative paths resolved against `cwd`, missing `cwd` falls back to process cwd.

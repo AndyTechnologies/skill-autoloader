@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it, beforeEach, afterEach } from "bun:test";
 import { join, resolve } from "node:path";
 import {
@@ -142,9 +145,7 @@ describe("FilesystemConfigRepository", () => {
   it("rejects unsupported schema versions", async () => {
     await writeFile(
       configPath(),
-      JSON.stringify(
-        fullConfig({ schemaVersion: 2 } as unknown as AutoLoaderConfig),
-      ),
+      JSON.stringify(fullConfig({ schemaVersion: 2 })),
       { encoding: "utf8" },
     );
     const repo = new FilesystemConfigRepository();

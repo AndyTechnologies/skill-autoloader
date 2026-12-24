@@ -5,7 +5,6 @@ import type { AutoLoaderConfig } from "../../../application/ports/config-reposit
 import type { ConfigRepositoryPort } from "../../../application/ports/config-repository.port.ts";
 import type { InteractionPort } from "../../../application/ports/interaction.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
-import type { MatchRule } from "../../../domain/value-objects/match-rule.ts";
 import type { PromptInjectorPort } from "../../../application/ports/prompt-injector.port.ts";
 import type { MatchContext } from "../../../application/services/match-evaluator.ts";
 import {
@@ -99,7 +98,7 @@ export class LifecycleHandler {
     piSkills?: readonly PiInventorySkill[],
     isProjectTrusted?: () => boolean,
   ): Promise<void> {
-    const e = event as unknown as
+    const e = event as
       | {
           readonly systemPromptOptions?: {
             readonly skills?: readonly unknown[];
@@ -200,7 +199,7 @@ export class LifecycleHandler {
 
   private async runOnboarding(
     ctx: ExtensionContext,
-    forced: boolean,
+    _forced: boolean,
   ): Promise<void> {
     const interaction = this.uiFor(ctx);
     const choice = await interaction.select<OnboardingChoice>({
@@ -508,7 +507,7 @@ export class LifecycleHandler {
     event: unknown,
     ctx?: ExtensionContext,
   ): MatchContext {
-    const e = event as unknown as
+    const e = event as
       | {
           readonly prompt?: unknown;
           readonly messageType?: unknown;

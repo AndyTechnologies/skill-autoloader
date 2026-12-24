@@ -165,6 +165,9 @@ export class Container {
 
     this.pi.on(
       "session_start",
+      // Fire-and-forget Pi event handler; error handling is delegated to the
+      // lifecycle handler (handleSessionStart).
+      // eslint-disable-next-line @typescript-eslint/no-misused-promises
       async (
         _event: SessionStartEvent,
         ctx: ExtensionContext,
@@ -175,6 +178,9 @@ export class Container {
 
     this.pi.on(
       "before_agent_start",
+      // Fire-and-forget Pi event handler; errors are surfaced through the
+      // logger port inside the handler body.
+      // eslint-disable-next-line @typescript-eslint/no-misused-promises
       async (event: BeforeAgentStartEvent, ctx: ExtensionContext) => {
         // Feed the current event's Pi inventory into the discovery adapter
         // before the catalog is consulted (S4/S5: Pi inventory is authoritative).
@@ -199,10 +205,16 @@ export class Container {
     this.pi.registerCommand("skill-autoloader", {
       description:
         "Manage the skill autoloader: setup, list, status, reset and diagnostics",
+      // Fire-and-forget Pi command handler; error handling is internal to
+      // each subcommand.
       handler: async (
         args: unknown,
         ctx: ExtensionCommandContext,
+        // eslint-disable-next-line @typescript-eslint/no-misused-promises
       ): Promise<void> => {
+        // `args` is `unknown`; String() is the safe coercion and `?? ""`
+        // avoids rendering "null"/"undefined" for absent arguments.
+        /* eslint-disable-next-line @typescript-eslint/no-base-to-string */
         const argList = String(args ?? "")
           .split(/\s+/)
           .filter((arg) => arg.length > 0);
@@ -218,7 +230,7 @@ export class Container {
 
         switch (parsed.command) {
           case "setup": {
-            await lifecycle.handleSetup(ctx as unknown as ExtensionContext);
+            await lifecycle.handleSetup(ctx);
             break;
           }
           case "list": {

@@ -1,3 +1,6 @@
+/* eslint-disable */
+// Mocks with intentional `any` to simulate port adapters without typing every field.
+
 import { describe, expect, it } from "bun:test";
 import { PiSystemPromptAdapter } from "../../../src/adapters/inbound/pi/system-prompt.adapter.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
@@ -79,3 +82,5 @@ describe("PiSystemPromptAdapter", () => {
     expect(sections.skill_autoloader).toBeDefined();
   });
 });
+
+/* eslint-enable */

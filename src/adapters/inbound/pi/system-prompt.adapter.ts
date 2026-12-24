@@ -3,7 +3,6 @@ import type { SkillContent } from "../../../application/ports/skill-content.port
 import type { PromptInjectorPort } from "../../../application/ports/prompt-injector.port.ts";
 import type { ActivationPolicy } from "../../../domain/value-objects/activation-policy.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
-import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 
 /**
  * Injected skill record — the shape passed to `inject`.
@@ -69,7 +68,6 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
   async clear(sections: Record<string, string>): Promise<void> {
     delete sections.skill_autoloader;
     this.logger.debug("cleared skill_autoloader section");
-  }
 }
 
 /**
