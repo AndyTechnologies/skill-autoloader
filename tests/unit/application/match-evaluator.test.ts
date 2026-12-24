@@ -262,6 +262,71 @@ describe("path globs", () => {
   });
 });
 
+// ODD-01 — path normalization must be platform-consistent.
+// path.posix operations must not be applied to native Windows paths.
+describe("path globs — Windows paths (ODD-01)", () => {
+  it("matches Windows absolute path inside projectRoot", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["src/**"] }),
+        makeContext({
+          contextFilePaths: ["C:\\workspace\\src\\main.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match Windows path outside projectRoot (shared prefix)", () => {
+    // C:\workspace-other\file.ts must NOT be considered inside C:\workspace
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["src/**"] }),
+        makeContext({
+          contextFilePaths: ["C:\\workspace-other\\src\\main.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("matches Windows relative path resolved against projectRoot", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["src/**"] }),
+        makeContext({
+          contextFilePaths: ["src\\main.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("Windows absolute path with different drive is outside projectRoot", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["src/**"] }),
+        makeContext({
+          contextFilePaths: ["D:\\workspace\\src\\main.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("Windows UNC path outside projectRoot", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["src/**"] }),
+        makeContext({
+          contextFilePaths: ["\\\\server\\share\\project\\src\\main.ts"],
+          projectRoot: "\\\\server\\share\\other\\project",
+        }),
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("empty rule", () => {
   it("never matches, in any mode", () => {
     expect(

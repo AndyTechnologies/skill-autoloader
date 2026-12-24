@@ -2,9 +2,37 @@
 
 All notable changes to Skill AutoLoader are documented in this file.
 
-## [v0.1.1] — 2025-12-20
+## [Unreleased]
 
-### Remediation P1.1–P2.4
+### Remediation P1.1–P2.10, R1–R5
+
+- **P1.1**: Context file path resolution fixed — `path.resolve(cf.path, contextRoot)` argument order corrected; absolute paths preserved as-is, relative paths resolved against `cwd`, missing `cwd` falls back to process cwd.
+- **P1.2**: `pathGlobs` relativization against `projectRoot` — `MatchEvaluator.matchGlobs()` now relativizes absolute context-file paths against the project root before glob evaluation. `projectRoot` propagated end-to-end from `before_agent_start` through `MatchContext`. Multiplatform: `PathOps` class uses `path.posix`/`path.win32` per path; backslashes normalized to `/` for glob engine.
+- **P1.3**: Character classes in glob patterns fixed — `[ab]`, `[a-z]`, `[^a]` emit real `[...]` classes preserving negation and ranges; malformed classes (unclosed, invalid range) safely return no match via try/catch.
+- **P1.4**: Registry trust bypass via `scope` fixed — `projectRoots` and `userRoots` separated; effective scope derived from canonical location (not registry free-text label); unknown/malformed scopes rejected; project-scoped skills rejected in untrusted projects regardless of `scope: user`; symlink targets validated against canonical roots.
+- **P1.5**: `disable-model-invocation` frontmatter parser fixed — handles LF/CRLF delimiters, inline YAML comments, spacing, case-insensitive booleans (`true`/`false`), missing property (`absent`), unclosed frontmatter (`invalid`), unreadable files (`invalid`). Result discriminated: `enabled`/`disabled`/`absent`/`invalid`. Fail-safe: invalid/ambiguous input never enables automatic invocation.
+- **P1.6**: Config repository concurrency fixed — per-process mutex (FIFO promise queue keyed by config path) serializes `write()`/`reset()` across instances; `write(expectedRaw)` rejects stale-snapshot writes with `ConcurrentConfigurationError`; atomic temp+rename preserved; multi-process safety honestly documented as not provided.
+- **P2.1**: Effective policy propagated to system prompt — `ResolveSkills` resolved policy carried through `LoadSkills` → `PromptInjectorPort.inject(sections, skills)` → `PiSystemPromptAdapter.buildInstructions` displays `effectivePolicy` instead of discovery default `skill.policy`.
+- **P2.2**: Match rule delete enabled — `ManageSkillPolicy.updateMatchRule()` added; `clearMatchRule: true` explicitly deletes; `null` editor input triggers delete confirmation; undefined no longer ambiguously means both "no change" and "delete".
+- **P2.3**: Match rule edit no longer overwrites recent policy — `updateMatchRule()` preserves existing `policy` and only touches `matchRule`; policy read fresh inside lock.
+- **P2.4**: Fail-safe config error handling — `try/catch` in `handleSessionStart`, `maybeOnboard`, `runOnboarding`; corrupt/future-version/permission errors logged and lifecycle continues.
+- **P2.5**: `InitializeConfiguration` fixed — `config.initializeIfMissing(defaultConfig)` atomic check-then-write; no heuristic content-based detection; existing config with all-default values never overwritten.
+- **P2.6**: User skill roots completed — added `.gemini/config/skills`, `.gemini/antigravity/skills`, `.gemini/antigravity-desktop/skills`, `.gemini/antigravity-cli/skills`, `.codex/skills` (fallback when `CODEX_HOME` unset); deduplication; canonicalization; trust checks.
+- **P2.7**: Bounded frontmatter read — `readDisableModelInvocation` reads only first 64 KiB via file handle; invalid/unclosed/invalid YAML returns `invalid` kind (fail-safe).
+- **R1/R3**: Shared mutable state eliminated — `PiSystemPromptAdapter.sections`, `PiSkillInventoryAdapter.piSkills`, `Container.projectTrust` box removed; `sections`/`piSkills` passed per-invocation; `projectTrust` read from `ctx.isProjectTrusted()` per event.
+- **R2**: Stale `cwd` fixed — `registryPath` computed per `discover()` call from effective `cwd`, not frozen at construction.
+- **R4**: Preferences verified — `showLoadNotifications`, `softContextWarningCharacters` validated in schema and enforced in config validation.
+- **P2.8**: Pi types verified against installed Pi 1.10.0 API — `types/pi-coding-agent.d.ts` faithful to real contract; `peerDependencies >=1.10.0`; `bun.lock` synchronized via `bun install`.
+- **P2.9**: Compatibility docs accuracy — test counts updated to real values (174 tests across 21 files); no host claimed as E2E-verified; contract vs E2E distinction documented.
+- **P2.10**: Version metadata aligned — `package.json` version `0.1.1` consistent with `CHANGELOG.md` header; no arbitrary version bumps.
+- **T8**: CI Bun version corrected — `.github/workflows/ci.yml` `bun-version: 1.4.5` → `1.5.0` across ubuntu/macos/windows runners.
+
+### Testing
+
+- 174 tests across 21 files (0 failures) via `bun test` — up from 153, including new regression tests for every confirmed defect.
+- Typecheck, format, boundaries, package:check all pass.
+
+[v0.1.1] — 2025-12-20
 
 - **P1.1**: Pass real Pi context (`contextFiles`, `skills`, `cwd`) from `before_agent_start` to the match-rule evaluator; expanded `NormalizedBuildSystemPromptOptions` type declaration to match Pi 1.10.0 contract; `extractPrompt` uses `event.prompt` (user) / `event.message.content` (custom), never system prompt as user-prompt fallback.
 - **P1.2**: Centralized `validateMatchRule` in `domain/value-objects/match-rule.ts` — rejects missing/invalid `mode`, missing/non-string arrays, empty/whitespace-only strings, and all-empty rules; `config-repository.adapter.ts` and `lifecycle-handler.ts` use the centralized validator; no malformed rule reaches `MatchEvaluator`.

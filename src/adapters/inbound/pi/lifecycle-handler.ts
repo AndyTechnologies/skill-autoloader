@@ -8,7 +8,10 @@ import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import type { MatchRule } from "../../../domain/value-objects/match-rule.ts";
 import type { PromptInjectorPort } from "../../../application/ports/prompt-injector.port.ts";
 import type { MatchContext } from "../../../application/services/match-evaluator.ts";
-import { MatchEvaluator } from "../../../application/services/match-evaluator.ts";
+import {
+  MatchEvaluator,
+  PathOps,
+} from "../../../application/services/match-evaluator.ts";
 import type { ResolvedSkill } from "../../../application/use-cases/resolve-skills.ts";
 import { DiscoverSkills } from "../../../application/use-cases/discover-skills.ts";
 import { InitializeConfiguration } from "../../../application/use-cases/initialize-configuration.ts";
@@ -385,6 +388,23 @@ export class LifecycleHandler {
           defaultValue,
         });
         if (edited === null) {
+          // ODD-06: null means the user wants to delete the Match Rule.
+          // Confirm explicitly so cancellation is not confused with deletion.
+          const confirmDelete = await interaction.confirm({
+            prompt: `Delete Match Rule for "${skill.name}"?`,
+            defaultValue: false,
+          });
+          if (confirmDelete) {
+            await this.manageSkillPolicy.updateMatchRule(
+              skill.identity,
+              undefined,
+              true,
+            );
+            interaction.notify({
+              message: `skill-autoloader: match rule deleted for ${skill.name}`,
+              kind: "info",
+            });
+          }
           return;
         }
         let rule: unknown;
@@ -409,14 +429,10 @@ export class LifecycleHandler {
           });
           return;
         }
-        // P2.3: read the current policy AFTER the editor, not before.
-        // This ensures that if the policy changed while the editor was open,
-        // we preserve the new policy instead of overwriting it with a stale value.
-        const afterCfg = await this.config.read();
-        const policy = afterCfg.skills[key]?.policy ?? afterCfg.defaultPolicy;
-        await this.manageSkillPolicy.execute(
+        // ODD-06: update only the MatchRule, preserving the current policy
+        // (which may have changed while the editor was open).
+        await this.manageSkillPolicy.updateMatchRule(
           skill.identity,
-          policy,
           rule as MatchRule,
         );
         interaction.notify({
@@ -515,13 +531,16 @@ export class LifecycleHandler {
     // - Relative cf.path + no contextRoot → resolve against process cwd.
     const contextFilePaths: string[] = [];
     for (const cf of contextFiles) {
+      // ODD-01: resolve context file paths with platform-consistent semantics
+      // so Windows paths (C:\...) work correctly on every OS.
+      const ops = PathOps.for(contextRoot);
       let resolved: string;
-      if (isAbsolute(cf.path)) {
+      if (ops.isAbsolutePath(cf.path)) {
         resolved = cf.path;
       } else if (contextRoot) {
-        resolved = resolvePath(contextRoot, cf.path);
+        resolved = ops.resolvePath(contextRoot, cf.path);
       } else {
-        resolved = resolvePath(cf.path);
+        resolved = ops.resolvePath(cf.path);
       }
       contextFilePaths.push(resolved);
     }

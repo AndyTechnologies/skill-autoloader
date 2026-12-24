@@ -56,6 +56,7 @@ export class LoadSkills {
         skill: l.skill,
         content: l.content,
         reason: l.reason,
+        effectivePolicy: l.effectivePolicy,
       })),
     );
     this.logger.debug(`loaded ${loaded.length} skills`);

@@ -66,4 +66,49 @@ export class ManageSkillPolicy {
     await this.config.write(cfg);
     this.logger.info(`policy updated for ${key}: ${policy}`);
   }
+
+  /**
+   * Update only the MatchRule of a single skill, preserving its current
+   * activation policy and all other metadata.
+   *
+   * - `clearMatchRule === true` removes the match rule (delete).
+   * - `matchRule` provided validates and sets the rule.
+   * - neither keeps the existing rule unchanged.
+   *
+   * This avoids overwriting a concurrently-changed policy because it never
+   * writes the `policy` field.
+   */
+  async updateMatchRule(
+    identity: SkillId,
+    matchRule?: MatchRule | undefined,
+    clearMatchRule?: boolean,
+  ): Promise<void> {
+    const cfg = await this.config.read();
+    const key = `${identity.name}:${identity.scope}:${identity.source}`;
+    const existing = cfg.skills[key];
+
+    let effectiveMatchRule: MatchRule | undefined;
+    if (clearMatchRule === true) {
+      effectiveMatchRule = undefined;
+    } else if (matchRule !== undefined) {
+      validateMatchRule(matchRule);
+      effectiveMatchRule = matchRule;
+    } else if (existing?.matchRule !== undefined) {
+      effectiveMatchRule = existing.matchRule;
+    }
+
+    const next: SkillConfig = {
+      identity: key,
+      policy: existing?.policy ?? "optional",
+      ...(effectiveMatchRule !== undefined
+        ? { matchRule: effectiveMatchRule }
+        : {}),
+      ...(existing?.disableModelInvocation !== undefined
+        ? { disableModelInvocation: existing.disableModelInvocation }
+        : {}),
+    };
+    cfg.skills[key] = next;
+    await this.config.write(cfg);
+    this.logger.info(`match rule updated for ${key}`);
+  }
 }

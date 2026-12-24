@@ -1,0 +1,277 @@
+import { describe, expect, it } from "bun:test";
+import { LifecycleHandler } from "../../../src/adapters/inbound/pi/lifecycle-handler.ts";
+import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
+import { DiscoverSkills } from "../../../src/application/use-cases/discover-skills.ts";
+import { ResolveSkills } from "../../../src/application/use-cases/resolve-skills.ts";
+import { LoadSkills } from "../../../src/application/use-cases/load-skills.ts";
+import { InitializeConfiguration } from "../../../src/application/use-cases/initialize-configuration.ts";
+import { ManageSkillPolicy } from "../../../src/application/use-cases/manage-skill-policy.ts";
+import type { Skill } from "../../../src/domain/entities/skill.ts";
+import type { SkillId } from "../../../src/domain/value-objects/skill-id.ts";
+import { skillIdToString } from "../../../src/domain/value-objects/skill-id.ts";
+import type { MatchRule } from "../../../src/domain/value-objects/match-rule.ts";
+import type { ConfigRepositoryPort } from "../../../src/application/ports/config-repository.port.ts";
+import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
+import type { SkillContentPort } from "../../../src/application/ports/skill-content.port.ts";
+import type { PromptInjectorPort } from "../../../src/application/ports/prompt-injector.port.ts";
+import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
+import type { AutoLoaderConfig } from "../../../src/application/ports/config-repository.port.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+const logger: LoggerPort = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
+
+class MockConfigRepository implements ConfigRepositoryPort {
+  constructor(readonly config: AutoLoaderConfig) {}
+  async read(): Promise<AutoLoaderConfig> {
+    return this.config;
+  }
+  async write(): Promise<void> {
+    return;
+  }
+  async reset(): Promise<void> {
+    return;
+  }
+  async initializeIfMissing(): Promise<{ readonly created: boolean }> {
+    return { created: false };
+  }
+}
+
+class MockCatalog implements SkillCatalogPort {
+  constructor(readonly skills: readonly Skill[]) {}
+  async discover(): Promise<readonly Skill[]> {
+    return this.skills;
+  }
+}
+
+class MockContent implements SkillContentPort {
+  async readSkill(skill: Skill) {
+    return {
+      identity: skillIdToString(skill.identity),
+      skillMdPath: skill.skillMdPath,
+      baseDir: skill.baseDir,
+      content: "# Test skill\n",
+      size: 0,
+    };
+  }
+}
+
+class MockInjector implements PromptInjectorPort {
+  injected: any[] = [];
+  sections: Record<string, string> = {};
+  bindSections(s: Record<string, string>): void {
+    this.sections = s;
+  }
+  async inject(skills: any[]): Promise<void> {
+    this.injected = skills;
+  }
+  async clear(): Promise<void> {
+    return;
+  }
+}
+
+function makeSkill(
+  name: string,
+  matchRule: MatchRule,
+  overridePolicy: "match" | "optional" | "always" | "disabled" = "match",
+): Skill {
+  const identity: SkillId = { name, scope: "user", source: "pi" };
+  return {
+    identity,
+    name,
+    description: undefined,
+    origin: "pi",
+    baseDir: "/workspace",
+    skillMdPath: `/workspace/${name}/SKILL.md`,
+    policy: overridePolicy,
+    matchRule,
+  };
+}
+
+function makeConfig(skill: Skill): AutoLoaderConfig {
+  return {
+    schemaVersion: 1,
+    onboarding: { completed: false, dismissed: false },
+    defaultPolicy: "optional",
+    skills: {
+      [skillIdToString(skill.identity)]: {
+        identity: skillIdToString(skill.identity),
+        policy: "match",
+        matchRule: skill.matchRule,
+      },
+    },
+    preferences: {
+      showLoadNotifications: true,
+      softContextWarningCharacters: 50000,
+    },
+  };
+}
+
+function buildLifecycle(
+  skill: Skill,
+  config: AutoLoaderConfig,
+): { lifecycle: LifecycleHandler; injector: MockInjector } {
+  const catalog = new MockCatalog([skill]);
+  const configRepo = new MockConfigRepository(config);
+  const content = new MockContent();
+  const injector = new MockInjector();
+
+  const discoverSkills = new DiscoverSkills(catalog, logger);
+  const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
+  const loadSkills = new LoadSkills(catalog, content, injector, logger);
+  const initConfig = new InitializeConfiguration(configRepo, logger);
+  const managePolicy = new ManageSkillPolicy(configRepo, logger);
+  const matchEvaluator = new MatchEvaluator(); // REAL implementation
+
+  const lifecycle = new LifecycleHandler(
+    { trusted: true },
+    initConfig,
+    discoverSkills,
+    resolveSkills,
+    loadSkills,
+    managePolicy,
+    injector,
+    () => ({}) as ExtensionContext,
+    matchEvaluator,
+    configRepo,
+    logger,
+  );
+  return { lifecycle, injector };
+}
+
+describe("ODD-01 P1.2.2 — lifecycle end-to-end: projectRoot reaches MatchEvaluator", () => {
+  const matchRule: MatchRule = {
+    mode: "any",
+    promptTerms: [],
+    extensions: [],
+    pathGlobs: [".github/workflows/**"],
+  };
+
+  const skill = makeSkill("rust-development", matchRule);
+  const config = makeConfig(skill);
+  const { lifecycle, injector } = buildLifecycle(skill, config);
+
+  it("selects and injects skill when context file is inside projectRoot", async () => {
+    injector.injected = [];
+    const event = {
+      systemPromptOptions: {
+        sections: { skill_autoloader: "" },
+        contextFiles: [
+          { path: "/workspace/.github/workflows/ci.yml", content: "ci" },
+        ],
+      },
+    };
+    const ctx = { cwd: "/workspace" } as ExtensionContext;
+
+    await lifecycle.handleBeforeAgentStart(event, ctx);
+
+    expect(injector.injected.length).toBe(1);
+    expect(injector.injected[0].skill.name).toBe("rust-development");
+  });
+
+  it("does not select skill when context file is outside projectRoot", async () => {
+    injector.injected = [];
+    const event = {
+      systemPromptOptions: {
+        sections: { skill_autoloader: "" },
+        contextFiles: [
+          { path: "/other/.github/workflows/ci.yml", content: "ci" },
+        ],
+      },
+    };
+    const ctx = { cwd: "/workspace" } as ExtensionContext;
+
+    await lifecycle.handleBeforeAgentStart(event, ctx);
+
+    expect(injector.injected.length).toBe(0);
+  });
+
+  it("does not select skill when glob pattern does not match", async () => {
+    const noMatchSkill = makeSkill("no-match", {
+      mode: "any",
+      promptTerms: [],
+      extensions: [],
+      pathGlobs: ["src/**"],
+    });
+    const noMatchConfig = makeConfig(noMatchSkill);
+    const { lifecycle: lc, injector: inj } = buildLifecycle(
+      noMatchSkill,
+      noMatchConfig,
+    );
+    inj.injected = [];
+    const event = {
+      systemPromptOptions: {
+        sections: { skill_autoloader: "" },
+        contextFiles: [
+          { path: "/workspace/.github/workflows/ci.yml", content: "ci" },
+        ],
+      },
+    };
+    const ctx = { cwd: "/workspace" } as ExtensionContext;
+
+    await lc.handleBeforeAgentStart(event, ctx);
+
+    expect(inj.injected.length).toBe(0);
+  });
+
+  it("Windows paths: selects skill when context file is inside Windows projectRoot", async () => {
+    const winSkill = makeSkill("win-skill", {
+      mode: "any",
+      promptTerms: [],
+      extensions: [],
+      pathGlobs: ["src/**"],
+    });
+    const winConfig = makeConfig(winSkill);
+    const { lifecycle: lc, injector: inj } = buildLifecycle(
+      winSkill,
+      winConfig,
+    );
+    inj.injected = [];
+    const event = {
+      systemPromptOptions: {
+        sections: { skill_autoloader: "" },
+        contextFiles: [
+          { path: "C:\\workspace\\src\\main.ts", content: "main" },
+        ],
+      },
+    };
+    const ctx = { cwd: "C:\\workspace" } as ExtensionContext;
+
+    await lc.handleBeforeAgentStart(event, ctx);
+
+    expect(inj.injected.length).toBe(1);
+    expect(inj.injected[0].skill.name).toBe("win-skill");
+  });
+
+  it("Windows paths: does not select skill when context file is outside Windows projectRoot", async () => {
+    const winSkill = makeSkill("win-outside", {
+      mode: "any",
+      promptTerms: [],
+      extensions: [],
+      pathGlobs: ["src/**"],
+    });
+    const winConfig = makeConfig(winSkill);
+    const { lifecycle: lc, injector: inj } = buildLifecycle(
+      winSkill,
+      winConfig,
+    );
+    inj.injected = [];
+    const event = {
+      systemPromptOptions: {
+        sections: { skill_autoloader: "" },
+        contextFiles: [
+          { path: "C:\\workspace-other\\src\\main.ts", content: "main" },
+        ],
+      },
+    };
+    const ctx = { cwd: "C:\\workspace" } as ExtensionContext;
+
+    await lc.handleBeforeAgentStart(event, ctx);
+
+    expect(inj.injected.length).toBe(0);
+  });
+});

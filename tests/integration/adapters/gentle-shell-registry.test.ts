@@ -379,5 +379,33 @@ describe("GentleShellRegistryAdapter", () => {
         await rm(iso, { recursive: true, force: true });
       }
     });
+
+    it("rejects unknown or malformed scopes (scope validation)", async () => {
+      const rows = `| Skill | Trigger / description | Scope | Path |
+| --- | --- | --- | --- |
+| \`valid-scope\` | valid scope | user | {{ROOT}}/skills/valid-scope/SKILL.md |
+| \`unknown-scope\` | unknown scope | unknown | {{ROOT}}/skills/unknown-scope/SKILL.md |
+| \`empty-scope\` | empty scope |  | {{ROOT}}/skills/empty-scope/SKILL.md |
+| \`malformed-scope\` | malformed scope | PROJECT-X | {{ROOT}}/skills/malformed-scope/SKILL.md |
+| \`Project-scope\` | project with caps | Project | {{ROOT}}/skills/Project-scope/SKILL.md |
+`;
+      const iso = await setupIso(rows);
+      // Create skill files so path validation passes; only scope should reject
+      await writeSkillFile(iso, "valid-scope", "# valid");
+      await writeSkillFile(iso, "unknown-scope", "# unknown");
+      await writeSkillFile(iso, "empty-scope", "# empty");
+      await writeSkillFile(iso, "malformed-scope", "# malformed");
+      await writeSkillFile(iso, "Project-scope", "# project caps");
+
+      // Trusted project so project-scoped skills would otherwise be allowed
+      const adapter = new GentleShellRegistryAdapter(logger, () => true, iso);
+      const skills = await adapter.discover();
+
+      // Only valid-scope (user) and Project-scope (normalized to project) should pass
+      expect(skills.map((s) => s.name).sort()).toEqual([
+        "Project-scope",
+        "valid-scope",
+      ]);
+    });
   });
 });

@@ -33,23 +33,46 @@ const FILE_PERMISSIONS = 0o600;
  * It does NOT provide multi-process safety — cross-process writers are not
  * detected. An in-memory mutex does not equal multi-process coordination.
  */
-const writeLocks = new Map<string, Promise<void>>();
+interface LockEntry {
+  promise: Promise<void>;
+  resolve: () => void;
+}
+
+const writeLocks = new Map<string, LockEntry[]>();
 
 async function withLock<T>(path: string, op: () => Promise<T>): Promise<T> {
-  const held = writeLocks.get(path);
-  if (held) {
-    await held;
-  }
   let resolveLock!: () => void;
-  const lockPromise = new Promise<void>((resolve) => {
-    resolveLock = resolve;
-  });
-  writeLocks.set(path, lockPromise);
+  const entry: LockEntry = {
+    promise: new Promise<void>((resolve) => {
+      resolveLock = resolve;
+    }),
+    resolve: () => resolveLock(),
+  };
+
+  const queue = writeLocks.get(path);
+  if (queue) {
+    // Hay operaciones esperando: ponerse al final de la cola y esperar a que
+    // todas las anteriores terminen antes de ejecutar.
+    queue.push(entry);
+    for (const previous of queue.slice(0, -1)) {
+      await previous.promise;
+    }
+  } else {
+    writeLocks.set(path, [entry]);
+  }
+
   try {
     return await op();
   } finally {
-    writeLocks.delete(path);
-    resolveLock();
+    // Desbloquear a la siguiente operación en la cola (si existe).
+    entry.resolve();
+    const q = writeLocks.get(path);
+    if (q) {
+      q.shift();
+      if (q.length === 0) {
+        writeLocks.delete(path);
+      }
+    }
   }
 }
 
@@ -128,7 +151,7 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     return validateConfig(parsed);
   }
 
-  async write(config: AutoLoaderConfig): Promise<void> {
+  async write(config: AutoLoaderConfig, expectedRaw?: string): Promise<void> {
     await withLock(this.configPath(), async () => {
       validateConfig(config);
       const dir = resolve(getAgentDir());
@@ -136,12 +159,7 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
       const target = this.configPath();
       const serialized = serializeConfig(config);
 
-      // Optimistic concurrency control (S7): always compare the file currently on
-      // disk against `this.lastRaw`, even when `lastRaw` is null ("the file did
-      // not exist at last read").
-      // - lastRaw === null, file now exists        -> conflict
-      // - lastRaw !== null, file now missing/diff  -> conflict
-      // - lastRaw === null, file still missing     -> write normally
+      // Read the current file contents within the lock.
       let current: string | null = null;
       try {
         current = await fs.readFile(target, "utf8");
@@ -157,6 +175,16 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
           throw err;
         }
       }
+
+      // Version check: if the caller provided an expected raw content, verify
+      // the file hasn't changed since they read it. This detects stale-snapshot
+      // writes from the same instance (where lastRaw alone is insufficient).
+      if (expectedRaw !== undefined && current !== expectedRaw) {
+        throw new ConcurrentConfigurationError();
+      }
+
+      // Per-instance lastRaw check (detects cross-instance conflicts where
+      // two instances read the same state before one writes).
       if (current !== this.lastRaw) {
         throw new ConcurrentConfigurationError();
       }

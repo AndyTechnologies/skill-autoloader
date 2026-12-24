@@ -84,23 +84,21 @@ export class MatchEvaluator {
     if (globs.length === 0) {
       return false;
     }
-    // P1.2: relativize each path against projectRoot before glob evaluation.
-    // Patterns in pathGlobs are relative to the project root (e.g. .github/workflows/**).
-    // Use posix path operations so behavior is deterministic on Windows,
-    // macOS and Linux: a path like /workspace/.github/workflows/ci.yml
-    // relativizes against /workspace to .github/workflows/ci.yml on every OS.
-    const posixResolve = path.posix.resolve.bind(path.posix);
-    const posixIsAbsolute = path.posix.isAbsolute.bind(path.posix);
-    const posixRelative = path.posix.relative.bind(path.posix);
+    // ODD-01: normalize paths using platform-consistent semantics so native
+    // Windows paths (C:\...) and POSIX paths (/workspace/...) are both handled
+    // correctly. Never mix posix and win32 operations on the same path.
+    const pathOps = PathOps.for(projectRoot ?? "");
     const relativized = projectRoot
       ? paths.map((p) => {
-          // Resolve relative paths against projectRoot first, then compute relative.
-          const fullPath = posixIsAbsolute(p)
+          const fullPath = pathOps.isAbsolutePath(p)
             ? p
-            : posixResolve(projectRoot, p);
-          const rel = posixRelative(projectRoot, fullPath);
+            : pathOps.resolvePath(projectRoot, p);
+          const rel = pathOps.relativePath(projectRoot, fullPath);
+          // Normalize backslashes to forward slashes so the glob engine
+          // (which uses / separators) works on Windows paths too.
+          const normalized = rel.replace(/\\/g, "/");
           // If the relative path starts with .., the file is outside the project root.
-          return rel.startsWith("..") ? null : rel;
+          return normalized.startsWith("..") ? null : normalized;
         })
       : paths.map((p) => p);
     return globs.some((g) =>
@@ -197,5 +195,66 @@ export class MatchEvaluator {
       }
     }
     return out;
+  }
+}
+
+/**
+ * PathOps — platform-consistent path operations used by MatchEvaluator.
+ *
+ * Detects whether a path is native Windows (drive letter `C:\...` or UNC
+ * `\\server\share\...`) and uses path.win32 for those paths, path.posix for
+ * POSIX paths. Never mixes posix and win32 operations on the same path, so
+ * Windows paths keep backslash separators and are relativized correctly
+ * against a Windows projectRoot.
+ */
+export class PathOps {
+  private readonly resolve: (p: string, ...paths: string[]) => string;
+  private readonly isAbsolute: (p: string) => boolean;
+  private readonly relative: (from: string, to: string) => string;
+
+  private constructor(pathModule: typeof path.posix | typeof path.win32) {
+    this.resolve = pathModule.resolve.bind(pathModule);
+    this.isAbsolute = pathModule.isAbsolute.bind(pathModule);
+    this.relative = pathModule.relative.bind(pathModule);
+  }
+
+  /** Create PathOps for the platform implied by `projectRoot` (fallback POSIX). */
+  static for(projectRoot: string): PathOps {
+    if (PathOps.isWindowsPath(projectRoot)) {
+      return new PathOps(path.win32);
+    }
+    return new PathOps(path.posix);
+  }
+
+  /** Create PathOps for the platform implied by a single path. */
+  static forPath(p: string): PathOps {
+    if (PathOps.isWindowsPath(p)) {
+      return new PathOps(path.win32);
+    }
+    return new PathOps(path.posix);
+  }
+
+  static isWindowsPath(p: string): boolean {
+    // Drive letter: C:\..., C:/...
+    if (/^[a-zA-Z]:[\\/]/.test(p)) {
+      return true;
+    }
+    // UNC: \\server\share\...
+    if (p.startsWith("\\\\")) {
+      return true;
+    }
+    return false;
+  }
+
+  resolvePath(from: string, ...paths: string[]): string {
+    return this.resolve(from, ...paths);
+  }
+
+  isAbsolutePath(p: string): boolean {
+    return this.isAbsolute(p);
+  }
+
+  relativePath(from: string, to: string): string {
+    return this.relative(from, to);
   }
 }

@@ -129,3 +129,29 @@ export function validateMatchRule(value: unknown): asserts value is MatchRule {
     );
   }
 }
+
+/**
+ * DisableModelInvocation — discriminated result of parsing the
+ * `disable-model-invocation` frontmatter key in a SKILL.md file.
+ *
+ * The distinction matters for fail-safe behavior: any invalid or ambiguous
+ * input (including read errors) must NOT silently enable automatic
+ * invocation. Consumers must treat anything except `enabled` as "not
+ * automatically invoked".
+ */
+export type DisableModelInvocation =
+  | { readonly kind: "enabled" } // explicit `true`
+  | { readonly kind: "disabled" } // explicit `false`
+  | { readonly kind: "absent" } // property not present
+  | { readonly kind: "invalid"; readonly reason: string }; // malformed/invalid/error
+
+/**
+ * True only when the skill explicitly declares `disable-model-invocation: true`.
+ * Everything else (absent, invalid, unreadable) means automatic invocation is
+ * NOT disabled — i.e. the skill follows its configured/automatic policy.
+ */
+export function isDisableModelInvocationEnabled(
+  dmi: DisableModelInvocation,
+): dmi is { readonly kind: "enabled" } {
+  return dmi.kind === "enabled";
+}

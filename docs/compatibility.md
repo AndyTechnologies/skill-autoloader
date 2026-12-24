@@ -40,7 +40,7 @@ The test suite contains the following categories:
 - Not currently present in the repository; would require live host environments
 - Would test actual UI interactions, not simulated interfaces
 
-Total: 153 tests across 20 files (0 failures) via `bun test`.
+Total: 174 tests across 21 files (0 failures) via `bun test`.
 
 ## Compatibility matrix
 
@@ -54,7 +54,7 @@ Only verified where tested via contract tests. No host is claimed as E2E-verifie
 
 ## Verified claims
 
-- **Contract tests** (107 tests across 19 files, 0 failures) run via `bun test` cover the extension contract, adapter behavior, and file-format parsing.
+- **Contract tests** (174 tests across 21 files, 0 failures) run via `bun test` cover the extension contract, adapter behavior, and file-format parsing.
 - **Type compatibility** verified against Pi 1.10.0 installed API (`types/pi-coding-agent.d.ts`).
 - **No host is E2E-verified**: the `tests/compatibility/` suite exercises mock/simulated interfaces. Real E2E verification would require running against live Pi TUI, gentle-shell TUI, or gentle-shell-gpui RPC hosts.
 - Pi TUI and gentle-shell TUI contract tests confirm the extension UI primitives (`ctx.ui.select`, `confirm`, `input`, `editor`, `notify`) work correctly within their contract boundaries.

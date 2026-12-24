@@ -2,6 +2,10 @@ import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillCatalogPort } from "../../../application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../../domain/value-objects/activation-policy.ts";
+import {
+  isDisableModelInvocationEnabled,
+  DisableModelInvocation,
+} from "../../../domain/value-objects/match-rule.ts";
 import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 import { type DiscoveredSkill } from "../pi/skill-inventory.adapter.ts";
 import { promises as fs, type Stats } from "node:fs";
@@ -184,6 +188,25 @@ const SEPARATOR_CELL = /^:?-+:?$/;
 const HEADER_NAME = "skill";
 
 /**
+ * Valid set of registry scopes. A registry entry's `scope` is informational;
+ * the effective scope is derived from canonical location (determineEffectiveScope),
+ * but unknown/malformed scopes are rejected explicitly.
+ */
+const VALID_SCOPES: readonly string[] = ["project", "user"];
+
+/**
+ * Validate and normalize a registry scope. Returns null for unknown or
+ * malformed scopes so the entry can be skipped explicitly.
+ */
+function validateScope(scope: string): string | null {
+  const normalized = scope.trim().toLowerCase();
+  if (!VALID_SCOPES.includes(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+/**
  * Split a registry table row on `|`, but treat `\|` as an escaped pipe that
  * belongs to the cell value. Escaped pipes are unescaped to `|` in the
  * returned cells, so a value containing `\|` never misaligns the columns.
@@ -243,27 +266,37 @@ type DisableModelInvocationResult =
 const MAX_FRONTMATTER_BYTES = 64 * 1024; // 64KB
 
 /**
- * Lee `disableModelInvocation` del frontmatter YAML de un SKILL.md (bloque
- * delimitado por `---`). Nunca falla: devuelve `false` cuando el archivo no
- * se puede leer, no tiene frontmatter o no define la clave. Maneja CRLF, comentarios,
- * espaciado y proporciona defaults seguros.
+ * Lee `disableModelInvocation` del frontmatter YAML de un SKILL.md.
+ *
+ * Retorna un resultado discriminado para que los consumidores puedan
+ * distinguir ausencia, valor inválido y error de lectura. Ningún error de
+ * parsing o lectura se convierte silenciosamente en `enabled` (lo que
+ * permitiría invocación automática de una skill que debería ser manual).
  */
 async function readDisableModelInvocation(
   skillMdPath: string,
-): Promise<boolean> {
+): Promise<DisableModelInvocation> {
   let content: string;
+  let fileHandle: fs.FileHandle | null = null;
   try {
     // P2.7: Only read a bounded portion of the file for frontmatter
     const stat = await fs.stat(skillMdPath);
     const readBytes = Math.min(stat.size, MAX_FRONTMATTER_BYTES);
-    const fd = await fs.open(skillMdPath, "r");
+    fileHandle = await fs.open(skillMdPath, "r");
     const buf = Buffer.alloc(readBytes);
-    const { bytesRead } = await fd.read(buf, 0, readBytes);
-    await fd.close();
+    const { bytesRead } = await fileHandle.read(buf, 0, readBytes);
     content = buf.slice(0, bytesRead).toString("utf8");
   } catch {
-    // P2.7: File cannot be read → fail-safe: return false
-    return false;
+    // P2.7: File cannot be read → fail-safe: treat as invalid (not enabled)
+    return { kind: "invalid", reason: "file read error" };
+  } finally {
+    if (fileHandle !== null) {
+      try {
+        await fileHandle.close();
+      } catch {
+        // Best-effort cleanup; the result is already determined.
+      }
+    }
   }
 
   // P1.5: Handle CRLF (`---\r\n`) and LF (`---\n`) delimiters
@@ -273,8 +306,8 @@ async function readDisableModelInvocation(
     frontmatterEnd = content.indexOf("\n---", 4);
   }
   if (frontmatterEnd === -1) {
-    // Frontmatter without closing → fail-safe: return false
-    return false;
+    // No closing delimiter → invalid frontmatter (not enabled)
+    return { kind: "invalid", reason: "unclosed frontmatter" };
   }
 
   const frontmatter = content.slice(4, frontmatterEnd);
@@ -309,7 +342,7 @@ async function readDisableModelInvocation(
       // P1.5: Verify this is the disable-model-invocation key
       const key = line.slice(0, line.indexOf(":")).trim().toLowerCase();
       if (key === "disable-model-invocation") {
-        return true; // Explicit true
+        return { kind: "enabled" }; // Explicit true
       }
       // If it's a different key named "true", continue
       continue;
@@ -319,7 +352,7 @@ async function readDisableModelInvocation(
     if (lowerValue === "false" || lowerValue === "no" || lowerValue === "off") {
       const key = line.slice(0, line.indexOf(":")).trim().toLowerCase();
       if (key === "disable-model-invocation") {
-        return false; // Explicit false
+        return { kind: "disabled" }; // Explicit false
       }
       // If it's a different key named "false", continue
       continue;
@@ -344,18 +377,16 @@ async function readDisableModelInvocation(
     const valueNormalized = (valueRaw.split(/#/)[0] ?? "").trim().toLowerCase();
 
     if (valueNormalized === "true") {
-      return true; // Explicit true
+      return { kind: "enabled" }; // Explicit true
     }
     if (valueNormalized === "false") {
-      return false; // Explicit false
+      return { kind: "disabled" }; // Explicit false
     }
     // If the value is something else (e.g., "yes", "no", "1", "0"), fall through
   }
 
-  // P1.5: Property not found in frontmatter → return false (not authorized)
-  // Differentiate: absent vs error → both return false, but we track the difference
-  // in the caller if needed. Here we return false for "not explicitly set".
-  return false;
+  // Property not found in frontmatter → absent (not enabled)
+  return { kind: "absent" };
 }
 
 /**
@@ -468,6 +499,14 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
     const { projectRoots, userRoots } = await resolvedSkillRoots(effectiveCwd);
 
     for (const entry of entries) {
+      // ODD-05: reject unknown/malformed scopes explicitly.
+      if (validateScope(entry.scope) === null) {
+        this.logger.warn(
+          `registry entry "${entry.name}": unknown or malformed scope "${entry.scope}", skipping`,
+        );
+        continue;
+      }
+
       // Rule d: absolute path required.
       if (!isAbsolute(entry.skillMdPath)) {
         this.logger.warn(
@@ -550,11 +589,12 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       seenIdentities.add(identityKey);
       seenPaths.add(canonical);
 
-      // P1.5: disableModelInvocation del frontmatter del SKILL.md. Si el
-      // archivo no se puede leer o el frontmatter no lo define, se deja false.
+      // P1.5: disableModelInvocation del frontmatter del SKILL.md.
       // P2.7: Lectura acotada del frontmatter (solo encabezado, no todo el cuerpo).
-      const disableModelInvocation = await readDisableModelInvocation(
-        entry.skillMdPath,
+      // Fail-safe: only `enabled` disables automatic invocation; absent/invalid/error
+      // all mean "not disabled" (skill follows its configured/automatic policy).
+      const disableModelInvocation = isDisableModelInvocationEnabled(
+        await readDisableModelInvocation(entry.skillMdPath),
       );
 
       skills.push({

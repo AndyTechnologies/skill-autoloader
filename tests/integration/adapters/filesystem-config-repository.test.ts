@@ -359,3 +359,260 @@ describe("FilesystemConfigRepository - Concurrency (P1.6)", () => {
     });
   });
 });
+
+/** Helper: deferred promise for deterministic concurrency barriers. */
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
+  beforeEach(async () => {
+    previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    agentDir = await mkdtemp(join(tmpdir(), "skill-autoloader-real-conc-"));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+  });
+
+  afterEach(async () => {
+    if (previousAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    }
+    await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  /**
+   * Case A: Two instances, same file - read same snapshot, write concurrently.
+   * Exactly one should succeed; the other must detect the conflict.
+   * No silent overwrite or data corruption.
+   */
+  it("Case A: two instances, same file - concurrent writes, exactly one succeeds", async () => {
+    const repo1 = new FilesystemConfigRepository();
+    const repo2 = new FilesystemConfigRepository();
+
+    // Both read the same initial state
+    const config1 = await repo1.read();
+    const config2 = await repo2.read();
+
+    // Barrier for truly concurrent writes
+    const barrier = deferred();
+    const p1 = (async () => {
+      await barrier.promise;
+      return repo1.write({ ...config1, defaultPolicy: "always" });
+    })();
+    const p2 = (async () => {
+      await barrier.promise;
+      return repo2.write({ ...config2, defaultPolicy: "match" });
+    })();
+    barrier.resolve();
+
+    const results = await Promise.allSettled([p1, p2]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+
+    // Exactly one should succeed, the other must fail with conflict
+    expect(fulfilled.length).toBe(1);
+    expect(rejected.length).toBe(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: "concurrent_configuration",
+    });
+
+    // The file should contain the winning write's content (not a corrupted mix)
+    const finalConfig = await repo1.read();
+    expect(finalConfig.defaultPolicy).toMatch(/^(always|match)$/);
+  });
+
+  /**
+   * Case B: Same instance, same snapshot - two writes based on the same read.
+   * One should succeed, the other should detect the conflict.
+   */
+  it("Case B: same instance, same snapshot - no silent overwrite", async () => {
+    const repo = new FilesystemConfigRepository();
+    await repo.write(initialAutoLoaderConfig());
+
+    // Read the same snapshot (content + raw file contents)
+    const snapshot = await repo.read();
+    const rawContent = await readFile(configPath(), "utf8");
+
+    // Barrier for truly concurrent writes
+    const barrier = deferred();
+    const p1 = (async () => {
+      await barrier.promise;
+      return repo.write({ ...snapshot, defaultPolicy: "always" }, rawContent);
+    })();
+    const p2 = (async () => {
+      await barrier.promise;
+      return repo.write({ ...snapshot, defaultPolicy: "match" }, rawContent);
+    })();
+    barrier.resolve();
+
+    const results = await Promise.allSettled([p1, p2]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+
+    expect(fulfilled.length).toBe(1);
+    expect(rejected.length).toBe(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: "concurrent_configuration",
+    });
+
+    // No silent overwrite: file should contain one of the two policies
+    const finalConfig = await repo.read();
+    expect(finalConfig.defaultPolicy).toMatch(/^(always|match)$/);
+  });
+
+  /**
+   * Case C: Simultaneous initialization - only one should create the file.
+   */
+  it("Case C: simultaneous initializeIfMissing - exactly one creates", async () => {
+    // Ensure no config file exists
+    const path = configPath();
+    try {
+      await rm(path, { force: true });
+    } catch {
+      // Ignore if not found
+    }
+
+    const repos = Array.from(
+      { length: 5 },
+      () => new FilesystemConfigRepository(),
+    );
+
+    const barrier = deferred();
+    const promises = repos.map((r) =>
+      (async () => {
+        await barrier.promise;
+        return r.initializeIfMissing(initialAutoLoaderConfig());
+      })(),
+    );
+    barrier.resolve();
+
+    const results = await Promise.all(promises);
+    const createdCount = results.filter((r) => r.created).length;
+
+    // Exactly one should have created the file
+    expect(createdCount).toBe(1);
+
+    // The file should exist and be valid
+    const exists = await access(path)
+      .then(() => true)
+      .catch(() => false);
+    expect(exists).toBe(true);
+
+    const config = await repos[0].read();
+    expect(config.schemaVersion).toBe(1);
+    expect(config.defaultPolicy).toBe("optional");
+  });
+
+  /**
+   * Case D: Write failure - lock released, subsequent write works, no corruption.
+   */
+  it("Case D: write failure - lock released, no corruption", async () => {
+    const repo = new FilesystemConfigRepository();
+    await repo.write(initialAutoLoaderConfig());
+
+    // Read a snapshot
+    const snapshot = await repo.read();
+
+    // Externally modify the file (simulating another process)
+    await writeFile(
+      configPath(),
+      JSON.stringify({ ...snapshot, defaultPolicy: "disabled" }),
+      { encoding: "utf8" },
+    );
+
+    // Write based on stale state should fail
+    await expect(repo.write(snapshot)).rejects.toMatchObject({
+      code: "concurrent_configuration",
+    });
+
+    // But a subsequent write based on the CURRENT state should succeed
+    // (proving the lock was released, not stuck)
+    const current = await repo.read();
+    await expect(
+      repo.write({ ...current, defaultPolicy: "always" }),
+    ).resolves.toBeUndefined();
+
+    // Verify the file is valid and contains the expected policy
+    const finalConfig = await repo.read();
+    expect(finalConfig.defaultPolicy).toBe("always");
+    expect(finalConfig.schemaVersion).toBe(1);
+  });
+
+  /**
+   * Case E: Lock is keyed by configPath - same path serializes.
+   * Different agentDirs would use different locks (Map keyed by configPath),
+   * but we can't easily switch PI_CODING_AGENT_DIR mid-test because
+   * getAgentDir() reads it on every call. We verify per-path serialization
+   * by writing concurrently to the same path.
+   */
+  it("Case E: same path serializes (lock keyed by configPath)", async () => {
+    const repo1 = new FilesystemConfigRepository();
+    const repo2 = new FilesystemConfigRepository();
+
+    const config1 = await repo1.read();
+    const config2 = await repo2.read();
+
+    const barrier = deferred();
+    const p1 = (async () => {
+      await barrier.promise;
+      return repo1.write({ ...config1, defaultPolicy: "always" });
+    })();
+    const p2 = (async () => {
+      await barrier.promise;
+      return repo2.write({ ...config2, defaultPolicy: "match" });
+    })();
+    barrier.resolve();
+
+    const results = await Promise.allSettled([p1, p2]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+
+    // Same path = serialized: exactly one succeeds
+    expect(fulfilled.length).toBe(1);
+    expect(rejected.length).toBe(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: "concurrent_configuration",
+    });
+  });
+
+  /**
+   * Case F: External modification - read, then file changes externally,
+   * write based on stale state must detect conflict.
+   */
+  it("Case F: external modification between read and write → conflict", async () => {
+    const repo = new FilesystemConfigRepository();
+    await repo.write(initialAutoLoaderConfig());
+
+    // Read the config (pins lastRaw)
+    const readConfig = await repo.read();
+
+    // Modify the file externally (simulate another process)
+    await writeFile(
+      configPath(),
+      JSON.stringify({
+        ...readConfig,
+        onboarding: { completed: true, dismissed: false },
+      }),
+      { encoding: "utf8" },
+    );
+
+    // Write based on stale state should fail
+    await expect(repo.write(readConfig)).rejects.toMatchObject({
+      code: "concurrent_configuration",
+    });
+
+    // The original content should be preserved (external write won)
+    const current = JSON.parse(await readFile(configPath(), "utf8"));
+    expect(current.onboarding.completed).toBe(true);
+  });
+});

@@ -1,5 +1,6 @@
 import type { Skill } from "../../domain/entities/skill.ts";
 import type { SkillContent } from "../ports/skill-content.port.ts";
+import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
 
 /**
  * PromptInjectorPort — abstraction over Pi system-prompt injection.
@@ -23,6 +24,7 @@ export interface PromptInjectorPort {
       readonly skill: Skill;
       readonly content: SkillContent;
       readonly reason: string;
+      readonly effectivePolicy: ActivationPolicy;
     }[],
   ): Promise<void>;
   /**
