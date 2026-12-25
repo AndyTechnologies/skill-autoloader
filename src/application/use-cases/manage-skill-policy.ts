@@ -29,7 +29,7 @@ export class ManageSkillPolicy {
   async execute(
     identity: SkillId,
     policy: ActivationPolicy,
-    matchRule?: MatchRule | undefined,
+    matchRule?: MatchRule,
     clearMatchRule?: boolean,
   ): Promise<void> {
     await this.config.update(async (cfg) => {
@@ -82,7 +82,7 @@ export class ManageSkillPolicy {
    */
   async updateMatchRule(
     identity: SkillId,
-    matchRule?: MatchRule | undefined,
+    matchRule?: MatchRule,
     clearMatchRule?: boolean,
   ): Promise<void> {
     await this.config.update(async (cfg) => {
@@ -102,10 +102,10 @@ export class ManageSkillPolicy {
       const next: SkillConfig = {
         identity: key,
         // P2.3: Preserve the existing individual policy. When none exists,
-        // fall back to the config's defaultPolicy so ResolveSkills applies
-        // the same effective default — never force "optional" which would
-        // silently change behavior.
-        policy: existing?.policy ?? cfg.defaultPolicy,
+        // leave it undefined so ResolveSkills applies defaultPolicy
+        // dynamically — never materialize defaultPolicy as an individual
+        // override, and never force "optional".
+        policy: existing?.policy,
         ...(effectiveMatchRule !== undefined
           ? { matchRule: effectiveMatchRule }
           : {}),

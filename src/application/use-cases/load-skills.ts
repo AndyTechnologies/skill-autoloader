@@ -4,6 +4,7 @@ import type { PromptInjectorPort } from "../ports/prompt-injector.port.ts";
 import type { SkillCatalogPort } from "../ports/skill-catalog.port.ts";
 import type { SkillContentPort } from "../ports/skill-content.port.ts";
 import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
+import type { Preferences } from "../../domain/value-objects/autoloader-config.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";
 
 /**
@@ -18,6 +19,11 @@ export interface LoadedSkill {
 
 /**
  * LoadSkills — use case: read selected skills' SKILL.md and prepare injection.
+ *
+ * R4: `showLoadNotifications` preference controls whether a notification is
+ * logged when skills are loaded. `softContextWarningCharacters` is validated
+ * in config but requires context-window information not available at this
+ * layer; its runtime effect is deferred to a future phase.
  */
 export class LoadSkills {
   constructor(
@@ -25,6 +31,7 @@ export class LoadSkills {
     private readonly content: SkillContentPort,
     private readonly injector: PromptInjectorPort,
     private readonly logger: LoggerPort,
+    private readonly getPreferences: () => Promise<Preferences>,
   ) {}
 
   async execute(
@@ -61,6 +68,20 @@ export class LoadSkills {
         effectivePolicy: l.effectivePolicy,
       })),
     );
+
+    // R4: showLoadNotifications — when enabled, notify about loaded skills.
+    // Notification failure does not fail skill loading.
+    const prefs = await this.getPreferences();
+    if (prefs.showLoadNotifications && loaded.length > 0) {
+      try {
+        this.logger.info(
+          `skill-autoloader: ${loaded.length} skill(s) loaded and injected`,
+        );
+      } catch {
+        // Notification failure is non-fatal: loading continues.
+      }
+    }
+
     this.logger.debug(`loaded ${loaded.length} skills`);
     return loaded;
   }

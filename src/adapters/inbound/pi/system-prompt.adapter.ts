@@ -68,6 +68,7 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
   async clear(sections: Record<string, string>): Promise<void> {
     delete sections.skill_autoloader;
     this.logger.debug("cleared skill_autoloader section");
+  }
 }
 
 /**

@@ -45,7 +45,7 @@ class FakeConfigRepository implements ConfigRepositoryPort {
     return this.config;
   }
 
-  async write(): Promise<void> {
+  async write(_config: AutoLoaderConfig, _expectedRaw: string): Promise<void> {
     this.writes += 1;
   }
 

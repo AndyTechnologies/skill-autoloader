@@ -90,6 +90,18 @@ export class MatchEvaluator {
     const pathOps = PathOps.for(projectRoot ?? "");
     const relativized = projectRoot
       ? paths.map((p) => {
+          // P12-18/P12-19: Mixed Windows/POSIX absolute paths can never be
+          // relativized to a meaningful project-relative path. Reject upfront.
+          // Relative paths (no drive letter, no UNC) are allowed: they resolve
+          // against projectRoot normally.
+          const pIsWindows = PathOps.isWindowsPath(p);
+          const rootIsWindows = PathOps.isWindowsPath(projectRoot);
+          if (
+            pIsWindows !== rootIsWindows &&
+            (pIsWindows || pathOps.isAbsolutePath(p))
+          ) {
+            return null;
+          }
           const fullPath = pathOps.isAbsolutePath(p)
             ? p
             : pathOps.resolvePath(projectRoot, p);
@@ -219,7 +231,7 @@ export class PathOps {
   private readonly isAbsolute: (p: string) => boolean;
   private readonly relative: (from: string, to: string) => string;
 
-  private constructor(pathModule: typeof path.posix | typeof path.win32) {
+  private constructor(pathModule: typeof path.posix) {
     this.resolve = pathModule.resolve.bind(pathModule);
     this.isAbsolute = pathModule.isAbsolute.bind(pathModule);
     this.relative = pathModule.relative.bind(pathModule);

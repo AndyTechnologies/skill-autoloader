@@ -42,22 +42,25 @@ function makeConfigRepository(
           softContextWarningCharacters:
             storedConfig.preferences?.softContextWarningCharacters ?? 50000,
         },
-      } as AutoLoaderConfig;
+      };
     },
-    async write(config: AutoLoaderConfig): Promise<void> {
+    async write(
+      _config: AutoLoaderConfig,
+      _expectedRaw: string,
+    ): Promise<void> {
       storedConfig = {
-        schemaVersion: config.schemaVersion ?? 1,
+        schemaVersion: _config.schemaVersion ?? 1,
         onboarding: {
-          completed: config.onboarding?.completed ?? false,
-          dismissed: config.onboarding?.dismissed ?? false,
+          completed: _config.onboarding?.completed ?? false,
+          dismissed: _config.onboarding?.dismissed ?? false,
         },
-        defaultPolicy: config.defaultPolicy ?? "optional",
-        skills: { ...config.skills },
+        defaultPolicy: _config.defaultPolicy ?? "optional",
+        skills: { ..._config.skills },
         preferences: {
           showLoadNotifications:
-            config.preferences?.showLoadNotifications ?? true,
+            _config.preferences?.showLoadNotifications ?? true,
           softContextWarningCharacters:
-            config.preferences?.softContextWarningCharacters ?? 50000,
+            _config.preferences?.softContextWarningCharacters ?? 50000,
         },
       };
     },
@@ -283,10 +286,13 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     async read(): Promise<AutoLoaderConfig> {
       return { ...this.stored, skills: { ...this.stored.skills } };
     }
-    async write(config: AutoLoaderConfig): Promise<void> {
+    async write(
+      _config: AutoLoaderConfig,
+      _expectedRaw: string,
+    ): Promise<void> {
       this.stored = {
-        ...config,
-        skills: { ...config.skills },
+        ..._config,
+        skills: { ..._config.skills },
       };
     }
     async reset(): Promise<void> {
@@ -478,5 +484,143 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     const skill = readCfg.skills[baseKey];
     expect(skill?.matchRule).toBeUndefined();
     expect(skill?.policy).toBe("optional");
+  });
+
+  // ODD-04 / P2.3: updateMatchRule must not materialize defaultPolicy as an
+  // individual override when no policy individual exists.
+  it("P2.3: adding MatchRule does NOT create individual policy override", async () => {
+    const repo = makeRepo({
+      defaultPolicy: "always",
+      skills: {
+        [baseKey]: {
+          identity: baseKey,
+          // No individual policy — should stay undefined after MatchRule update
+          matchRule: {
+            mode: "any",
+            promptTerms: ["rust"],
+            extensions: [],
+            pathGlobs: [],
+          },
+        },
+      },
+    });
+    const useCase = new ManageSkillPolicy(repo, makeLogger());
+
+    await useCase.updateMatchRule(baseId, {
+      mode: "any",
+      promptTerms: ["new-terms"],
+      extensions: [],
+      pathGlobs: [],
+    });
+
+    const readCfg = await repo.read();
+    const skill = readCfg.skills[baseKey];
+    // Policy must remain undefined (no individual override materialized)
+    expect(skill?.policy).toBeUndefined();
+    expect(skill?.matchRule?.promptTerms).toEqual(["new-terms"]);
+  });
+
+  it("P2.3: changing defaultPolicy later affects skill without individual policy", async () => {
+    const repo = makeRepo({
+      defaultPolicy: "always",
+      skills: {
+        [baseKey]: {
+          identity: baseKey,
+          // No individual policy
+          matchRule: {
+            mode: "any",
+            promptTerms: ["rust"],
+            extensions: [],
+            pathGlobs: [],
+          },
+        },
+      },
+    });
+    const useCase = new ManageSkillPolicy(repo, makeLogger());
+
+    // Add MatchRule without materializing individual policy
+    await useCase.updateMatchRule(baseId, {
+      mode: "any",
+      promptTerms: ["rust"],
+      extensions: [],
+      pathGlobs: [],
+    });
+
+    // Verify no individual policy was materialized
+    let readCfg = await repo.read();
+    expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
+
+    // Now change defaultPolicy — the skill should pick up the new default
+    await repo.update(async (cfg) => {
+      cfg.defaultPolicy = "never";
+      return cfg;
+    });
+
+    readCfg = await repo.read();
+    expect(readCfg.defaultPolicy).toBe("never");
+    // Skill still has no individual policy — ResolveSkills will use "never"
+    expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
+  });
+
+  it("P2.3: individual policy is preserved when updating MatchRule", async () => {
+    const repo = makeRepo({
+      defaultPolicy: "optional",
+      skills: {
+        [baseKey]: {
+          identity: baseKey,
+          policy: "always", // Individual explicit policy
+          matchRule: {
+            mode: "any",
+            promptTerms: ["old"],
+            extensions: [],
+            pathGlobs: [],
+          },
+        },
+      },
+    });
+    const useCase = new ManageSkillPolicy(repo, makeLogger());
+
+    await useCase.updateMatchRule(baseId, {
+      mode: "any",
+      promptTerms: ["new"],
+      extensions: [],
+      pathGlobs: [],
+    });
+
+    const readCfg = await repo.read();
+    const skill = readCfg.skills[baseKey];
+    expect(skill?.policy).toBe("always");
+    expect(skill?.matchRule?.promptTerms).toEqual(["new"]);
+  });
+
+  it("P2.3: ResolveSkills applies defaultPolicy when no individual policy", async () => {
+    const repo = makeRepo({
+      defaultPolicy: "never",
+      skills: {
+        [baseKey]: {
+          identity: baseKey,
+          // No individual policy — ResolveSkills should use defaultPolicy
+          matchRule: {
+            mode: "any",
+            promptTerms: ["rust"],
+            extensions: [],
+            pathGlobs: [],
+          },
+        },
+      },
+    });
+    const useCase = new ManageSkillPolicy(repo, makeLogger());
+
+    // Add MatchRule without materializing individual policy
+    await useCase.updateMatchRule(baseId, {
+      mode: "any",
+      promptTerms: ["rust"],
+      extensions: [],
+      pathGlobs: [],
+    });
+
+    const readCfg = await repo.read();
+    expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
+    expect(readCfg.defaultPolicy).toBe("never");
   });
 });

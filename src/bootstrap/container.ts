@@ -141,7 +141,13 @@ export class Container {
 
     const discoverSkills = new DiscoverSkills(catalog, logger);
     const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
-    const loadSkills = new LoadSkills(catalog, contentReader, injector, logger);
+    const loadSkills = new LoadSkills(
+      catalog,
+      contentReader,
+      injector,
+      logger,
+      async () => (await configRepository.read()).preferences,
+    );
     const manageSkillPolicy = new ManageSkillPolicy(configRepository, logger);
     const initializeConfiguration = new InitializeConfiguration(
       configRepository,

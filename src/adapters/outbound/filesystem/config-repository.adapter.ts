@@ -147,7 +147,7 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     return validateConfig(parsed);
   }
 
-  async write(config: AutoLoaderConfig, expectedRaw?: string): Promise<void> {
+  async write(config: AutoLoaderConfig, expectedRaw: string): Promise<void> {
     await withLock(this.configPath(), async () => {
       validateConfig(config);
       const dir = resolve(getAgentDir());
@@ -172,16 +172,9 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
         }
       }
 
-      // Version check: if the caller provided an expected raw content, verify
-      // the file hasn't changed since they read it. This detects stale-snapshot
-      // writes from the same instance (where lastRaw alone is insufficient).
-      if (expectedRaw !== undefined && current !== expectedRaw) {
-        throw new ConcurrentConfigurationError();
-      }
-
-      // Per-instance lastRaw check (detects cross-instance conflicts where
-      // two instances read the same state before one writes).
-      if (current !== this.lastRaw) {
+      // Verify the file hasn't changed since the caller read it. expectedRaw
+      // is mandatory — every write() must provide the snapshot it is based on.
+      if (current !== expectedRaw) {
         throw new ConcurrentConfigurationError();
       }
 
@@ -395,7 +388,9 @@ function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
         `skill config for ${key}: invalid identity ${JSON.stringify(identity)}`,
       );
     }
-    if (!isActivationPolicy(entry.policy)) {
+    // `policy` may be undefined — meaning "use defaultPolicy dynamically".
+    // When present, it must be a valid activation policy.
+    if (entry.policy !== undefined && !isActivationPolicy(entry.policy)) {
       throw new CorruptConfigurationError(
         `skill config for ${key}: invalid policy ${JSON.stringify(entry.policy)}`,
       );

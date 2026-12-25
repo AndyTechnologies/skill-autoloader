@@ -93,7 +93,7 @@ describe("FilesystemConfigRepository", () => {
         },
       },
     });
-    await repo.write(config);
+    await repo.write(config, null);
 
     const directory = await readdir(agentDir);
     const tmpLeftovers = directory.filter(
@@ -108,7 +108,7 @@ describe("FilesystemConfigRepository", () => {
 
   it("writes with 0600 permissions", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig());
+    await repo.write(initialAutoLoaderConfig(), null);
     if (process.platform === "win32") {
       // Windows does not enforce Unix permission bits: chmod 0o600 does not
       // make the file read-only, and fs.access(W_OK) can succeed even for
@@ -156,7 +156,7 @@ describe("FilesystemConfigRepository", () => {
 
   it("aborts on concurrent writes and leaves the file untouched", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig()); // valid file + pins lastRaw
+    await repo.write(initialAutoLoaderConfig(), null); // valid file + pins lastRaw
     await repo.read(); // pins lastRaw again
 
     await writeFile(
@@ -167,7 +167,9 @@ describe("FilesystemConfigRepository", () => {
       { encoding: "utf8" },
     );
 
-    await expect(repo.write(initialAutoLoaderConfig())).rejects.toMatchObject({
+    await expect(
+      repo.write(initialAutoLoaderConfig(), null),
+    ).rejects.toMatchObject({
       code: "concurrent_configuration",
     });
 
@@ -301,10 +303,10 @@ describe("FilesystemConfigRepository - Concurrency (P1.6)", () => {
     const config2 = await repo2.read();
 
     // Instance 1 writes first
-    await repo1.write(config1);
+    await repo1.write(config1, null);
 
     // Instance 2's write should fail because the file changed since its read
-    await expect(repo2.write(config2)).rejects.toMatchObject({
+    await expect(repo2.write(config2, null)).rejects.toMatchObject({
       code: "concurrent_configuration",
     });
   });
@@ -314,7 +316,7 @@ describe("FilesystemConfigRepository - Concurrency (P1.6)", () => {
     const repo2 = new FilesystemConfigRepository();
 
     // Instance 1 writes config
-    await repo1.write(initialAutoLoaderConfig());
+    await repo1.write(initialAutoLoaderConfig(), null);
 
     // Instance 2 reads the config
     const readConfig = await repo2.read();
@@ -339,10 +341,11 @@ describe("FilesystemConfigRepository - Concurrency (P1.6)", () => {
     const repo = new FilesystemConfigRepository();
 
     // Write initial config
-    await repo.write(initialAutoLoaderConfig());
+    await repo.write(initialAutoLoaderConfig(), null);
 
     // Read the config (pins lastRaw)
     const readConfig = await repo.read();
+    const rawContent = await readFile(configPath(), "utf8");
 
     // Modify the file externally (simulate another process)
     await writeFile(
@@ -355,7 +358,7 @@ describe("FilesystemConfigRepository - Concurrency (P1.6)", () => {
     );
 
     // Write based on stale state should fail
-    await expect(repo.write(readConfig)).rejects.toMatchObject({
+    await expect(repo.write(readConfig, rawContent)).rejects.toMatchObject({
       code: "concurrent_configuration",
     });
   });
@@ -405,11 +408,11 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
     const barrier = deferred();
     const p1 = (async () => {
       await barrier.promise;
-      return repo1.write({ ...config1, defaultPolicy: "always" });
+      return repo1.write({ ...config1, defaultPolicy: "always" }, null);
     })();
     const p2 = (async () => {
       await barrier.promise;
-      return repo2.write({ ...config2, defaultPolicy: "match" });
+      return repo2.write({ ...config2, defaultPolicy: "match" }, null);
     })();
     barrier.resolve();
 
@@ -436,7 +439,7 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
    */
   it("Case B: same instance, same snapshot - no silent overwrite", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig());
+    await repo.write(initialAutoLoaderConfig(), null);
 
     // Read the same snapshot (content + raw file contents)
     const snapshot = await repo.read();
@@ -518,10 +521,11 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
    */
   it("Case D: write failure - lock released, no corruption", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig());
+    await repo.write(initialAutoLoaderConfig(), null);
 
     // Read a snapshot
     const snapshot = await repo.read();
+    const rawSnapshot = await readFile(configPath(), "utf8");
 
     // Externally modify the file (simulating another process)
     await writeFile(
@@ -531,15 +535,16 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
     );
 
     // Write based on stale state should fail
-    await expect(repo.write(snapshot)).rejects.toMatchObject({
+    await expect(repo.write(snapshot, rawSnapshot)).rejects.toMatchObject({
       code: "concurrent_configuration",
     });
 
     // But a subsequent write based on the CURRENT state should succeed
     // (proving the lock was released, not stuck)
     const current = await repo.read();
+    const rawCurrent = await readFile(configPath(), "utf8");
     await expect(
-      repo.write({ ...current, defaultPolicy: "always" }),
+      repo.write({ ...current, defaultPolicy: "always" }, rawCurrent),
     ).resolves.toBeUndefined();
 
     // Verify the file is valid and contains the expected policy
@@ -565,11 +570,11 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
     const barrier = deferred();
     const p1 = (async () => {
       await barrier.promise;
-      return repo1.write({ ...config1, defaultPolicy: "always" });
+      return repo1.write({ ...config1, defaultPolicy: "always" }, null);
     })();
     const p2 = (async () => {
       await barrier.promise;
-      return repo2.write({ ...config2, defaultPolicy: "match" });
+      return repo2.write({ ...config2, defaultPolicy: "match" }, null);
     })();
     barrier.resolve();
 
@@ -592,10 +597,11 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
    */
   it("Case F: external modification between read and write → conflict", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig());
+    await repo.write(initialAutoLoaderConfig(), null);
 
     // Read the config (pins lastRaw)
     const readConfig = await repo.read();
+    const rawContent = await readFile(configPath(), "utf8");
 
     // Modify the file externally (simulate another process)
     await writeFile(
@@ -608,7 +614,7 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
     );
 
     // Write based on stale state should fail
-    await expect(repo.write(readConfig)).rejects.toMatchObject({
+    await expect(repo.write(readConfig, rawContent)).rejects.toMatchObject({
       code: "concurrent_configuration",
     });
 

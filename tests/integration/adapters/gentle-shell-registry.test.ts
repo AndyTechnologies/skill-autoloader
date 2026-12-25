@@ -409,6 +409,323 @@ describe("GentleShellRegistryAdapter", () => {
       ]);
     });
   });
+
+  describe("P1.5 — disable-model-invocation frontmatter fail-closed", () => {
+    async function setupWithSkill(
+      iso: string,
+      name: string,
+      frontmatter: string,
+      body: string = "# skill",
+    ): Promise<void> {
+      await writeSkillFile(iso, name, frontmatter + body);
+    }
+
+    function registryRow(name: string, scope: string = "user"): string {
+      return `| \`${name}\` | ${name} | ${scope} | {{ROOT}}/skills/${name}/SKILL.md |`;
+    }
+
+    const baseTable = `| Skill | Trigger / description | Scope | Path |
+| --- | --- | --- | --- |`;
+
+    function makeTable(rows: string[]): string {
+      return baseTable + "\n" + rows.join("\n") + "\n";
+    }
+
+    it("F01: true -> enabled (blocks auto-invocation)", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-true")]));
+      await setupWithSkill(
+        iso,
+        "skill-true",
+        "---\ndisable-model-invocation: true\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills).toHaveLength(1);
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F02: false -> disabled (does NOT block auto-invocation)", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-false")]));
+      await setupWithSkill(
+        iso,
+        "skill-false",
+        "---\ndisable-model-invocation: false\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills).toHaveLength(1);
+      expect(skills[0].disableModelInvocation).toBe(false);
+    });
+
+    it("F03: property absent -> absent (default policy applies)", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-absent")]));
+      await setupWithSkill(iso, "skill-absent", "---\nname: test\n---\n");
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills).toHaveLength(1);
+      expect(skills[0].disableModelInvocation).toBe(false);
+    });
+
+    it("F04: file without frontmatter -> absent", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-nofm")]));
+      await setupWithSkill(iso, "skill-nofm", "", "# just content");
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills).toHaveLength(1);
+      expect(skills[0].disableModelInvocation).toBe(false);
+    });
+
+    it("F05: LF delimiters parsed correctly", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-lf")]));
+      await setupWithSkill(
+        iso,
+        "skill-lf",
+        "---\ndisable-model-invocation: true\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F06: CRLF delimiters -> same result as LF", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-crlf")]));
+      await setupWithSkill(
+        iso,
+        "skill-crlf",
+        "---\r\ndisable-model-invocation: true\r\n---\r\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F07: BOM + valid frontmatter -> correct result", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-bom")]));
+      const skillContent =
+        "\ufeff---\ndisable-model-invocation: false\n---\n# skill";
+      await setupWithSkill(iso, "skill-bom", skillContent);
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(false);
+    });
+
+    it("F09: no closing delimiter -> invalid (blocks auto-invocation)", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-unclosed")]));
+      await setupWithSkill(
+        iso,
+        "skill-unclosed",
+        "---\ndisable-model-invocation: true\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F10: empty value -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-empty")]));
+      await setupWithSkill(
+        iso,
+        "skill-empty",
+        "---\ndisable-model-invocation:\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F11: value 1 -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-val1")]));
+      await setupWithSkill(
+        iso,
+        "skill-val1",
+        "---\ndisable-model-invocation: 1\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F12: value 0 -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-val0")]));
+      await setupWithSkill(
+        iso,
+        "skill-val0",
+        "---\ndisable-model-invocation: 0\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F13: value null -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-null")]));
+      await setupWithSkill(
+        iso,
+        "skill-null",
+        "---\ndisable-model-invocation: null\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F14: value 42 -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-val42")]));
+      await setupWithSkill(
+        iso,
+        "skill-val42",
+        "---\ndisable-model-invocation: 42\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it('F15: quoted "true" -> invalid', async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-quoted")]));
+      await setupWithSkill(
+        iso,
+        "skill-quoted",
+        '---\ndisable-model-invocation: "true"\n---\n',
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F17: duplicate key -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-dup")]));
+      await setupWithSkill(
+        iso,
+        "skill-dup",
+        "---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F19: full-line comment -> parsed correctly", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-comment")]));
+      await setupWithSkill(
+        iso,
+        "skill-comment",
+        "---\n# this is a comment\ndisable-model-invocation: true\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F20: inline comment after boolean -> parsed correctly", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-inline")]));
+      await setupWithSkill(
+        iso,
+        "skill-inline",
+        "---\ndisable-model-invocation: true # this is enabled\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F21: # inside quoted value -> not treated as comment", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-hash")]));
+      await setupWithSkill(
+        iso,
+        "skill-hash",
+        '---\ndisable-model-invocation: "true # not a comment"\n---\n',
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+
+    it("F22: other key with true -> does not affect disable-model-invocation", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-other")]));
+      await setupWithSkill(
+        iso,
+        "skill-other",
+        "---\nother-key: true\ndisable-model-invocation: false\n---\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(false);
+    });
+
+    it("F23: key outside frontmatter -> not interpreted", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-outside")]));
+      await setupWithSkill(
+        iso,
+        "skill-outside",
+        "---\nname: test\n---\ndisable-model-invocation: true\n",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(false);
+    });
+
+    it("F28: general parsing error -> invalid", async () => {
+      const iso = await setupIso(makeTable([registryRow("skill-err")]));
+      await setupWithSkill(
+        iso,
+        "skill-err",
+        "---\ndisable-model-invocation: true",
+      );
+      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const skills = await adapter.discover();
+      expect(skills[0].disableModelInvocation).toBe(true);
+    });
+  });
+
+  describe("P2.6 — skill discovery in all supported roots", () => {
+    it("P2.6-01: userSkillDirs() includes all expected roots", () => {
+      const home = homedir();
+      const dirs = userSkillDirs();
+      // Core roots must be present
+      expect(dirs).toContain(join(home, ".gemini", "skills"));
+      expect(dirs).toContain(join(home, ".gemini", "config", "skills"));
+      expect(dirs).toContain(join(home, ".gemini", "antigravity", "skills"));
+      expect(dirs).toContain(
+        join(home, ".gemini", "antigravity-desktop", "skills"),
+      );
+      expect(dirs).toContain(
+        join(home, ".gemini", "antigravity-cli", "skills"),
+      );
+      expect(dirs).toContain(join(home, ".codex", "skills"));
+      // No duplicates
+      expect(dirs).toHaveLength(new Set(dirs).size);
+    });
+
+    it("P2.6-02: CODEX_HOME env var is added to userSkillDirs()", () => {
+      const originalCodexHome = process.env.CODEX_HOME;
+      const codexHomeDir = join(tmpdir(), "codex-test-home");
+      process.env.CODEX_HOME = codexHomeDir;
+
+      try {
+        const dirs = userSkillDirs();
+        expect(dirs).toContain(join(codexHomeDir, "skills"));
+      } finally {
+        process.env.CODEX_HOME = originalCodexHome;
+      }
+    });
+
+    it("P2.6-03: skills discovered in project roots are included", async () => {
+      const iso2 = await setupIso(
+        `| Skill | Trigger / description | Scope | Path |
+| --- | --- | --- | --- |
+| \`project-skill\` | project skill | user | {{ROOT}}/skills/project-skill/SKILL.md |
+`,
+      );
+      await writeSkillFile(iso2, "project-skill", "# project skill");
+
+      const adapter = new GentleShellRegistryAdapter(logger, iso2);
+      const skills = await adapter.discover();
+      expect(skills.map((s) => s.name)).toContain("project-skill");
+
+      await rm(iso2, { recursive: true, force: true });
+    });
+  });
 });
 
 /* eslint-enable */

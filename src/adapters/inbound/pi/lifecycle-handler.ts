@@ -1,5 +1,4 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { resolve as resolvePath, isAbsolute } from "node:path";
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { AutoLoaderConfig } from "../../../application/ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../../../application/ports/config-repository.port.ts";
@@ -221,42 +220,39 @@ export class LifecycleHandler {
       switch (choice) {
         case "configure": {
           await this.openManagementMenu(ctx, cfg);
-          const current = await this.config.read();
-          await this.config.write({
+          await this.config.update(async (current) => ({
             ...current,
             onboarding: { completed: true, dismissed: false },
-          });
+          }));
           break;
         }
         case "defaults": {
           const skills = await this.discoverSkills.execute(ctx.cwd);
-          // P1.8: read current config just before writing to avoid overwriting
-          // concurrent changes. Only add new skills; preserve existing ones.
-          const currentCfg = await this.config.read();
-          const next: AutoLoaderConfig = {
-            ...currentCfg,
-            skills: { ...currentCfg.skills },
-          };
-          for (const skill of skills) {
-            const key = skillIdToString(skill.identity);
-            if (next.skills[key] === undefined) {
-              next.skills[key] = { identity: key, policy: "optional" };
+          await this.openManagementMenu(ctx, cfg);
+          // P1.8: add missing skills and mark onboarding complete atomically.
+          await this.config.update(async (currentCfg) => {
+            const next: AutoLoaderConfig = {
+              ...currentCfg,
+              skills: { ...currentCfg.skills },
+            };
+            for (const skill of skills) {
+              const key = skillIdToString(skill.identity);
+              if (next.skills[key] === undefined) {
+                next.skills[key] = { identity: key, policy: "optional" };
+              }
             }
-          }
-          await this.config.write(next);
-          await this.openManagementMenu(ctx, next);
-          const current = await this.config.read();
-          await this.config.write({
-            ...current,
-            onboarding: { completed: true, dismissed: false },
+            return {
+              ...next,
+              onboarding: { completed: true, dismissed: false },
+            };
           });
           break;
         }
         case "later": {
-          await this.config.write({
+          await this.config.update(async (cfg) => ({
             ...cfg,
             onboarding: { completed: false, dismissed: true },
-          });
+          }));
           this.logger.debug("onboarding: dismissed by user");
           break;
         }
@@ -432,10 +428,7 @@ export class LifecycleHandler {
         }
         // ODD-06: update only the MatchRule, preserving the current policy
         // (which may have changed while the editor was open).
-        await this.manageSkillPolicy.updateMatchRule(
-          skill.identity,
-          rule as MatchRule,
-        );
+        await this.manageSkillPolicy.updateMatchRule(skill.identity, rule);
         interaction.notify({
           message: `skill-autoloader: match rule updated for ${skill.name}`,
           kind: "info",
@@ -448,15 +441,12 @@ export class LifecycleHandler {
           return;
         }
         try {
-          // P1.8: read current config just before writing, so concurrent
-          // changes are not lost. Only defaultPolicy changes; individual skills
-          // are preserved.
-          const currentCfg = await this.config.read();
-          const next: AutoLoaderConfig = {
+          // P1.8: Only defaultPolicy changes; individual skills are preserved.
+          // Uses atomic update() so concurrent changes cannot be lost.
+          await this.config.update(async (currentCfg) => ({
             ...currentCfg,
             defaultPolicy: policy,
-          };
-          await this.config.write(next);
+          }));
           interaction.notify({
             message: `skill-autoloader: default policy set to ${policy}`,
             kind: "info",

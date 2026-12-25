@@ -328,6 +328,151 @@ describe("path globs — Windows paths (ODD-01)", () => {
       ),
     ).toBe(false);
   });
+
+  // ODD-02 / P12: glob ** must NOT match cross-volume or cross-UNC paths.
+  it("P12-03: different drive C: vs D: with glob ** does not match", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["D:\\workspace\\src\\a.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-04: different drive C: vs D: with glob src/** does not match", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["src/**"] }),
+        makeContext({
+          contextFilePaths: ["D:\\workspace\\src\\a.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-08: UNC different server \\other with glob ** does not match", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["\\\\other\\share\\repo\\src\\a.ts"],
+          projectRoot: "\\\\srv\\share\\repo",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-09: UNC different share \\other with glob ** does not match", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["\\\\srv\\other\\repo\\src\\a.ts"],
+          projectRoot: "\\\\srv\\share\\repo",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-10: UNC same server different share \\repo2 with glob ** does not match", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["\\\\srv\\share\\repo2\\src\\a.ts"],
+          projectRoot: "\\\\srv\\share\\repo",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-11: same drive different case still matches (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["c:\\workspace\\src\\a.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("P12-12: POSIX absolute path inside root matches (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["/workspace/src/a.ts"],
+          projectRoot: "/workspace",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("P12-13: POSIX path outside root does not match (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["/other/src/a.ts"],
+          projectRoot: "/workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-14: POSIX sibling path does not match (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["/workspace-other/src/a.ts"],
+          projectRoot: "/workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-16: path with .. segment outside root does not match (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["C:\\workspace\\..\\outside\\a.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-18: Windows root + POSIX absolute path does not match (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["/workspace/src/a.ts"],
+          projectRoot: "C:\\workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("P12-19: POSIX root + Windows absolute path does not match (**)", () => {
+    expect(
+      evaluator.evaluate(
+        makeRule({ pathGlobs: ["**"] }),
+        makeContext({
+          contextFilePaths: ["C:\\workspace\\src\\a.ts"],
+          projectRoot: "/workspace",
+        }),
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("empty rule", () => {

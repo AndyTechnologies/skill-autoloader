@@ -161,7 +161,7 @@ describe("Pi extension contract", () => {
       identity: "rust-development:user:pi",
       policy: "always",
     };
-    await configRepository.write(config);
+    await configRepository.write(config, null);
 
     const pi = new FakeExtensionAPI();
     new Container(pi).build();

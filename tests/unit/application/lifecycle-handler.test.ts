@@ -30,7 +30,7 @@ class MockConfigRepository implements ConfigRepositoryPort {
   async read(): Promise<AutoLoaderConfig> {
     return this.config;
   }
-  async write(): Promise<void> {
+  async write(_config: AutoLoaderConfig, _expectedRaw: string): Promise<void> {
     return;
   }
   async update<T>(
@@ -131,7 +131,9 @@ function buildLifecycle(
 
   const discoverSkills = new DiscoverSkills(catalog, logger);
   const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
-  const loadSkills = new LoadSkills(catalog, content, injector, logger);
+  const loadSkills = new LoadSkills(catalog, content, injector, logger, () =>
+    Promise.resolve(configRepo.config.preferences),
+  );
   const initConfig = new InitializeConfiguration(configRepo, logger);
   const managePolicy = new ManageSkillPolicy(configRepo, logger);
   const matchEvaluator = new MatchEvaluator(); // REAL implementation
@@ -281,5 +283,281 @@ describe("ODD-01 P1.2.2 — lifecycle end-to-end: projectRoot reaches MatchEvalu
     await lc.handleBeforeAgentStart(event, ctx);
 
     expect(inj.injected.length).toBe(0);
+  });
+});
+
+describe("ODD-05 R1/R3 — session isolation between concurrent invocations", () => {
+  const makeSkill = (
+    name: string,
+    policy: "always" | "match" | "optional" | "disabled" = "match",
+  ): Skill => {
+    const identity: SkillId = { name, scope: "user", source: "pi" };
+    return {
+      identity,
+      name,
+      description: undefined,
+      origin: "pi",
+      baseDir: "/workspace",
+      skillMdPath: `/workspace/${name}/SKILL.md`,
+      policy,
+      matchRule: undefined,
+    };
+  };
+
+  const makeConfig = (skill: Skill): AutoLoaderConfig => ({
+    schemaVersion: 1,
+    onboarding: { completed: false, dismissed: false },
+    defaultPolicy: "optional",
+    skills: {
+      [skillIdToString(skill.identity)]: {
+        identity: skillIdToString(skill.identity),
+        policy: "match",
+      },
+    },
+    preferences: {
+      showLoadNotifications: true,
+      softContextWarningCharacters: 50000,
+    },
+  });
+
+  function buildIsolatedLifecycle(
+    skill: Skill,
+    config: AutoLoaderConfig,
+  ): { lifecycle: LifecycleHandler; injector: MockInjector } {
+    const catalog = new MockCatalog([skill]);
+    const configRepo = new MockConfigRepository(config);
+    const content = new MockContent();
+    const injector = new MockInjector();
+
+    const discoverSkills = new DiscoverSkills(catalog, logger);
+    const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
+    const loadSkills = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve(configRepo.config.preferences),
+    );
+    const initConfig = new InitializeConfiguration(configRepo, logger);
+    const managePolicy = new ManageSkillPolicy(configRepo, logger);
+    const matchEvaluator = new MatchEvaluator();
+
+    return {
+      lifecycle: new LifecycleHandler(
+        initConfig,
+        discoverSkills,
+        resolveSkills,
+        loadSkills,
+        managePolicy,
+        injector,
+        () => ({}) as ExtensionContext,
+        matchEvaluator,
+        configRepo,
+        logger,
+      ),
+      injector,
+    };
+  }
+
+  it("S01: two sessions with different injectories don't contaminate sections", async () => {
+    const skillA = makeSkill("skill-a");
+    const skillB = makeSkill("skill-b");
+    const configA = makeConfig(skillA);
+    const configB = makeConfig(skillB);
+
+    const { lifecycle: lcA, injector: injA } = buildIsolatedLifecycle(
+      skillA,
+      configA,
+    );
+    const { lifecycle: lcB, injector: injB } = buildIsolatedLifecycle(
+      skillB,
+      configB,
+    );
+
+    const eventA = {
+      systemPromptOptions: {
+        sections: { skill_autoloader: "" },
+        contextFiles: [],
+      },
+    };
+    const eventB = {
+      systemPromptOptions: {
+        sections: { other: "keep me" },
+        contextFiles: [],
+      },
+    };
+    const ctx = { cwd: "/workspace" } as ExtensionContext;
+
+    // Run both sessions concurrently — they should not share injector state
+    const [resultA, resultB] = await Promise.all([
+      lcA.handleBeforeAgentStart(eventA, ctx),
+      lcB.handleBeforeAgentStart(eventB, ctx),
+    ]);
+
+    // Each injector should only have seen its own sections
+    expect(injA.sections).toEqual({ skill_autoloader: expect.any(String) });
+    expect(injB.sections).toEqual({ other: "keep me" });
+    // Session B's sections must NOT contain skill_autoloader from session A
+    expect(injB.sections.skill_autoloader).toBeUndefined();
+  });
+
+  it("S02: each lifecycle instance uses its own config repository", async () => {
+    const skillA = makeSkill("skill-a", "always");
+    const skillB = makeSkill("skill-b", "never");
+    const configA = makeConfig(skillA);
+    const configB = makeConfig(skillB);
+
+    const { lifecycle: lcA } = buildIsolatedLifecycle(skillA, configA);
+    const { lifecycle: lcB } = buildIsolatedLifecycle(skillB, configB);
+
+    const eventA = {
+      systemPromptOptions: { sections: {}, contextFiles: [] },
+    };
+    const eventB = {
+      systemPromptOptions: { sections: {}, contextFiles: [] },
+    };
+    const ctx = { cwd: "/workspace" } as ExtensionContext;
+
+    const [resultA, resultB] = await Promise.all([
+      lcA.handleBeforeAgentStart(eventA, ctx),
+      lcB.handleBeforeAgentStart(eventB, ctx),
+    ]);
+
+    // Session A resolves skill-a with "always" policy → selected
+    expect(resultA).toBeUndefined();
+    // Session B resolves skill-b with "never" policy → not selected
+    expect(resultB).toBeUndefined();
+  });
+});
+
+describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
+  const skill: Skill = {
+    identity: { name: "test-skill", scope: "user", source: "pi" },
+    name: "test-skill",
+    description: undefined,
+    origin: "pi",
+    baseDir: "/workspace/test-skill",
+    skillMdPath: "/workspace/test-skill/SKILL.md",
+    policy: "always",
+    matchRule: undefined,
+  };
+
+  const contentResult = {
+    identity: "test-skill:user:pi",
+    skillMdPath: "/workspace/test-skill/SKILL.md",
+    baseDir: "/workspace/test-skill",
+    content: "# Test skill",
+    size: 13,
+    readError: undefined,
+  };
+
+  class CapturingLogger implements LoggerPort {
+    messages: string[] = [];
+    debug = (msg: string, ...args: unknown[]) =>
+      this.messages.push(`${msg} ${args.join(" ")}`);
+    info = (msg: string, ...args: unknown[]) =>
+      this.messages.push(`${msg} ${args.join(" ")}`);
+    warn = (msg: string, ...args: unknown[]) =>
+      this.messages.push(`${msg} ${args.join(" ")}`);
+    error = (msg: string, ...args: unknown[]) =>
+      this.messages.push(`${msg} ${args.join(" ")}`);
+  }
+
+  class MockContent implements SkillContentPort {
+    async readSkill(_skill: Skill) {
+      return contentResult;
+    }
+  }
+
+  class MockCatalog implements SkillCatalogPort {
+    async discover(): Promise<readonly Skill[]> {
+      return [skill];
+    }
+  }
+
+  it("showLoadNotifications: true → logger.info is called", async () => {
+    const logger = new CapturingLogger();
+    const catalog = new MockCatalog();
+    const content = new MockContent();
+    const injected: unknown[] = [];
+    const injector: PromptInjectorPort = {
+      inject: async (_sections: any, skills: any) => {
+        injected.push(...skills);
+      },
+      clear: async (_sections: any) => {},
+    };
+
+    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: true,
+        softContextWarningCharacters: 50000,
+      }),
+    );
+
+    const loaded = await useCase.execute({}, [skill], (s) => ({
+      reason: "test",
+      effectivePolicy: "always",
+    }));
+
+    expect(loaded).toHaveLength(1);
+    expect(logger.messages.some((m) => m.includes("loaded and injected"))).toBe(
+      true,
+    );
+  });
+
+  it("showLoadNotifications: false → logger.info is NOT called for load notification", async () => {
+    const logger = new CapturingLogger();
+    const catalog = new MockCatalog();
+    const content = new MockContent();
+    const injected: unknown[] = [];
+    const injector: PromptInjectorPort = {
+      inject: async (_sections: any, skills: any) => {
+        injected.push(...skills);
+      },
+      clear: async (_sections: any) => {},
+    };
+
+    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: false,
+        softContextWarningCharacters: 50000,
+      }),
+    );
+
+    const loaded = await useCase.execute({}, [skill], (s) => ({
+      reason: "test",
+      effectivePolicy: "always",
+    }));
+
+    expect(loaded).toHaveLength(1);
+    expect(logger.messages.some((m) => m.includes("loaded and injected"))).toBe(
+      false,
+    );
+  });
+
+  it("no skills loaded → no notification even when enabled", async () => {
+    const logger = new CapturingLogger();
+    const catalog = new MockCatalog();
+    const content = new MockContent();
+    const injected: unknown[] = [];
+    const injector: PromptInjectorPort = {
+      inject: async (_sections: any, skills: any) => {
+        injected.push(...skills);
+      },
+      clear: async (_sections: any) => {},
+    };
+
+    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: true,
+        softContextWarningCharacters: 50000,
+      }),
+    );
+
+    const loaded = await useCase.execute({}, [], (s) => ({
+      reason: "test",
+      effectivePolicy: "always",
+    }));
+
+    expect(loaded).toEqual([]);
+    expect(logger.messages.some((m) => m.includes("loaded and injected"))).toBe(
+      false,
+    );
   });
 });

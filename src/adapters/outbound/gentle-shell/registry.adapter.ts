@@ -267,12 +267,24 @@ type DisableModelInvocationResult =
 const MAX_FRONTMATTER_BYTES = 64 * 1024; // 64KB
 
 /**
- * Lee `disableModelInvocation` del frontmatter YAML de un SKILL.md.
+ * Lee `disable-model-invocation` del frontmatter YAML de un SKILL.md.
  *
  * Retorna un resultado discriminado para que los consumidores puedan
  * distinguir ausencia, valor inválido y error de lectura. Ningún error de
  * parsing o lectura se convierte silenciosamente en `enabled` (lo que
  * permitiría invocación automática de una skill que debería ser manual).
+ *
+ * Reglas (P1.5):
+ * - `enabled`: la invocación automática queda bloqueada.
+ * - `disabled`: no existe esa restricción explícita.
+ * - `absent`: aplicar la política predeterminada del proyecto.
+ * - `invalid`: bloquear la invocación automática. Nunca se convierte en
+ *   `absent` ni en `enabled`.
+ * - Error de lectura o frontmatter incompleto: `invalid`.
+ * - Claves duplicadas: `invalid`.
+ * - Valores no booleanos estrictos (`1`, `0`, `null`, `"true"`, etc.): `invalid`.
+ * - Comentarios al final de línea son válidos; `#` dentro de valores
+ *   entrecomillados no se trata como comentario.
  */
 async function readDisableModelInvocation(
   skillMdPath: string,
@@ -300,94 +312,149 @@ async function readDisableModelInvocation(
     }
   }
 
-  // P1.5: Handle CRLF (`---\r\n`) and LF (`---\n`) delimiters
-  // Try CRLF first, then LF
-  let frontmatterEnd = content.indexOf("\r\n---\r\n", 4);
-  if (frontmatterEnd === -1) {
-    frontmatterEnd = content.indexOf("\n---", 4);
+  // Normalize BOM if present
+  if (content.charCodeAt(0) === 0xfeff) {
+    content = content.slice(1);
   }
+
+  // P1.5: Handle CRLF (`---\r\n`) and LF (`---\n`) delimiters.
+  // El delimitador inicial debe estar al inicio de una línea.
+  const lines = content.split(/\r?\n/);
+  let frontmatterStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === "---") {
+      frontmatterStart = i;
+      break;
+    }
+  }
+
+  if (frontmatterStart === -1) {
+    // No frontmatter delimiter at line start → valid absence of metadata
+    return { kind: "absent" };
+  }
+
+  // Find closing delimiter — must be at line start after the opening one
+  let frontmatterEnd = -1;
+  for (let i = frontmatterStart + 1; i < lines.length; i++) {
+    if (lines[i] === "---" || lines[i] === "---") {
+      frontmatterEnd = i;
+      break;
+    }
+  }
+
   if (frontmatterEnd === -1) {
     // No closing delimiter → invalid frontmatter (not enabled)
     return { kind: "invalid", reason: "unclosed frontmatter" };
   }
 
-  const frontmatter = content.slice(4, frontmatterEnd);
+  const frontmatterLines = lines.slice(frontmatterStart + 1, frontmatterEnd);
 
-  // P1.5: Parse the frontmatter line by line, handling:
-  // - Comments (true # comentario)
-  // - Spacing ( true, True, TRUE)
-  // - Boolean values non-strictamente
-  for (const line of frontmatter.split(/\r?\n/)) {
-    // Skip leading/trailing whitespace and YAML comments
+  const seenKeys = new Set<string>();
+
+  for (const line of frontmatterLines) {
+    // Skip empty lines
     const trimmed = line.trim();
-
-    // Skip empty lines and pure comment lines
-    if (trimmed === "" || trimmed.startsWith("#")) {
+    if (trimmed === "") {
       continue;
     }
 
-    // Skip lines that are purely YAML comments after inline value
-    // e.g., "true # comentario" — extract the value before any #
-    const valuePart = (trimmed.split(/#/)[0] ?? "").trim();
+    // Parse key: value, handling inline comments correctly.
+    // Unquoted values: everything before an unquoted # is the value.
+    // Quoted values: # inside quotes is part of the value.
+    let key = "";
+    let valueRaw: string;
+    let inQuotes = false;
+    let quoteChar = "";
+    let separatorFound = false;
+    let commentStart = -1;
 
-    if (valuePart.length === 0) {
-      continue;
-    }
-
-    // Check for the disable-model-invocation key
-    // Handle: disable-model-invocation, disable-model-invocation:, etc.
-    const lowerValue = valuePart.toLowerCase();
-
-    // Match explicit boolean true values (case-insensitive, with/without whitespace)
-    if (lowerValue === "true" || lowerValue === "yes" || lowerValue === "on") {
-      // P1.5: Verify this is the disable-model-invocation key
-      const key = line.slice(0, line.indexOf(":")).trim().toLowerCase();
-      if (key === "disable-model-invocation") {
-        return { kind: "enabled" }; // Explicit true
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (inQuotes) {
+        if (c === quoteChar) {
+          inQuotes = false;
+        }
+        continue;
       }
-      // If it's a different key named "true", continue
-      continue;
-    }
-
-    // Match explicit boolean false values (case-insensitive)
-    if (lowerValue === "false" || lowerValue === "no" || lowerValue === "off") {
-      const key = line.slice(0, line.indexOf(":")).trim().toLowerCase();
-      if (key === "disable-model-invocation") {
-        return { kind: "disabled" }; // Explicit false
+      if (c === '"' || c === "'") {
+        inQuotes = true;
+        quoteChar = c;
+        continue;
       }
-      // If it's a different key named "false", continue
+      if (!separatorFound && c === ":") {
+        separatorFound = true;
+        key = line.slice(0, i).trim().toLowerCase();
+        continue;
+      }
+      if (separatorFound && c === "#" && commentStart === -1) {
+        commentStart = i;
+        break;
+      }
+    }
+
+    if (!separatorFound) {
+      // Not a key-value line — skip (e.g., a bare comment or other YAML)
       continue;
     }
 
-    // Try YAML key-value parsing: "key: value"
-    const separatorIdx = line.indexOf(":");
-    if (separatorIdx === -1) {
-      continue;
+    if (commentStart !== -1) {
+      valueRaw = line.slice(commentStart + 1).trim();
+      // valueRaw is the comment text, not the value — value is between separator and #
+      // Re-extract: everything after colon up to comment start
+      const colonIdx = line.indexOf(":");
+      valueRaw = line.slice(colonIdx + 1, commentStart).trim();
+    } else {
+      const colonIdx = line.indexOf(":");
+      valueRaw = line.slice(colonIdx + 1).trim();
     }
-    const key = line.slice(0, separatorIdx).trim().toLowerCase();
+
+    // Strip surrounding quotes from the value for comparison
+    const unquoted = stripSurroundingQuotes(valueRaw);
+
+    // Detect duplicate keys
+    if (seenKeys.has(key)) {
+      return { kind: "invalid", reason: `duplicate key: ${key}` };
+    }
+    seenKeys.add(key);
+
     if (key !== "disable-model-invocation") {
       continue;
     }
-    const valueRaw = line.slice(separatorIdx + 1).trim();
 
-    // P1.5: Handle various value formats
-    // - "true", "True", "TRUE" (with or without surrounding spaces)
-    // - "false", "False", "FALSE"
-    // - "true # comentario" style (comment after value)
-    // - "false # comentario" style
-    const valueNormalized = (valueRaw.split(/#/)[0] ?? "").trim().toLowerCase();
+    // P1.5: Strict boolean validation. Only `true`/`false` (case-insensitive)
+    // are accepted. Everything else is `invalid`.
+    const normalized = unquoted.toLowerCase();
+    if (normalized === "true") {
+      return { kind: "enabled" };
+    }
+    if (normalized === "false") {
+      return { kind: "disabled" };
+    }
 
-    if (valueNormalized === "true") {
-      return { kind: "enabled" }; // Explicit true
-    }
-    if (valueNormalized === "false") {
-      return { kind: "disabled" }; // Explicit false
-    }
-    // If the value is something else (e.g., "yes", "no", "1", "0"), fall through
+    // Any other value (1, 0, null, yes, no, on, off, quoted strings, etc.)
+    // is invalid → block auto-invocation.
+    return { kind: "invalid", reason: `invalid value: ${valueRaw}` };
   }
 
   // Property not found in frontmatter → absent (not enabled)
   return { kind: "absent" };
+}
+
+/**
+ * Strips matching surrounding quotes from a value.
+ * Returns the value unchanged if it is not quoted or quotes don't match.
+ */
+function stripSurroundingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
 }
 
 /**

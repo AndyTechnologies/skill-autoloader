@@ -123,7 +123,12 @@ describe("FilesystemSkillContentReader", () => {
       },
       clear: async (_sections: any) => {},
     };
-    const useCase = new LoadSkills(catalog, reader, injector, logger);
+    const useCase = new LoadSkills(catalog, reader, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: false,
+        softContextWarningCharacters: 50000,
+      }),
+    );
     const loaded = await useCase.execute(
       {},
       [broken],
