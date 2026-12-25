@@ -163,40 +163,44 @@ declare module "@earendil-works/pi-coding-agent" {
   export interface ExtensionUIContext {
     /** Show a selector and return the user's choice. */
     select(
-      title: unknown,
-      options: unknown,
-      opts?: unknown,
+      title: string,
+      options: string[],
+      opts?: { blockedKind?: NonNullable<ProgramStatus["kind"]> },
     ): Promise<string | undefined>;
     /** Show a confirmation dialog. */
-    confirm(title: unknown, message: unknown, opts?: unknown): Promise<boolean>;
+    confirm(
+      title: string,
+      message: string,
+      opts?: { blockedKind?: NonNullable<ProgramStatus["kind"]> },
+    ): Promise<boolean>;
     /** Show a text input dialog. */
     input(
-      title: unknown,
-      placeholder?: unknown,
-      opts?: unknown,
+      title: string,
+      placeholder?: string,
+      opts?: { blockedKind?: NonNullable<ProgramStatus["kind"]> },
     ): Promise<string | undefined>;
     /** Show a multi-line editor for text editing. */
-    editor(title: unknown, prefill?: unknown): Promise<string | undefined>;
+    editor(title: string, prefill?: string): Promise<string | undefined>;
     /** Show a notification to the user. */
-    notify(message: unknown, type?: unknown): void;
+    notify(message: string, type?: "info" | "warning" | "error"): void;
     /** Listen to raw terminal input (interactive mode only). */
     onTerminalInput(
       handler: (
-        data: unknown,
-      ) => { consume?: boolean; data?: unknown } | undefined,
+        data: string,
+      ) => { consume?: boolean; data?: string } | undefined,
     ): () => void;
     /** Set status text in the footer/status bar. */
-    setStatus(key: unknown, text: unknown): void;
+    setStatus(key: string, text: string | undefined): void;
     /** Set the working/loading message shown during streaming. */
-    setWorkingMessage(message?: unknown): void;
+    setWorkingMessage(message?: string): void;
     /** Show or hide the built-in interactive working loader row during streaming. */
-    setWorkingVisible(visible: unknown): void;
+    setWorkingVisible(visible: boolean): void;
     /** Set the terminal window/tab title. */
-    setTitle(title: unknown): void;
+    setTitle(title: string): void;
     /** Paste text into the editor. */
-    pasteToEditor(text: unknown): void;
+    pasteToEditor(text: string): void;
     /** Set the text in the core input editor. */
-    setEditorText(text: unknown): void;
+    setEditorText(text: string): void;
     /** Get the current text from the core input editor. */
     getEditorText(): string;
     /** Get the current theme for styling. */

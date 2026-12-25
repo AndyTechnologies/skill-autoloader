@@ -45,7 +45,7 @@ class FakeConfigRepository implements ConfigRepositoryPort {
     return this.config;
   }
 
-  async write(): Promise<void> {
+  async write(_config: AutoLoaderConfig, _expectedRaw: string): Promise<void> {
     this.writes += 1;
   }
 
@@ -60,10 +60,6 @@ function baseConfig(skills: AutoLoaderConfig["skills"]): AutoLoaderConfig {
     onboarding: { completed: false, dismissed: false },
     defaultPolicy: "optional",
     skills,
-    preferences: {
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
-    },
   };
 }
 

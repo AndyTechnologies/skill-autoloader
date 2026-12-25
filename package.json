@@ -1,6 +1,6 @@
 {
   "name": "pi-skill-autoloader",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Deterministic agent skill loading and policy management for Pi, Gentle Shell and Gentle Shell GPUI.",
   "license": "MIT",
@@ -21,7 +21,7 @@
     "node": ">=22.19.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": ">=1.2.0"
+    "@earendil-works/pi-coding-agent": ">=1.10.0"
   },
   "overrides": {
     "minimatch": "^11.0.10",

@@ -67,13 +67,18 @@ describe("gentle-shell registry compatibility", () => {
   });
 
   it("reads the registry and maps its entries to gentle-shell skills", async () => {
-    const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
+    // P1.4: with a trusted project, scope:user skills under project roots are
+    // effectively project-scoped and allowed. Use () => true so skills are
+    // discovered regardless of declared scope.
+    const adapter = new GentleShellRegistryAdapter(logger, iso);
     const skills = await adapter.discover();
 
     expect(skills.map((s) => s.name).sort()).toEqual([...SKILLS].sort());
     for (const skill of skills) {
       expect(skill.origin).toBe("gentle-shell");
       expect(skill.identity.source).toBe("gentle-shell");
+      // P1.4: identity.scope reflects declared entry scope; effective scope
+      // (used for trust checks) is location-derived.
       expect(skill.identity.scope).toBe("user");
       expect(skill.baseDir).toBe(join(iso, "skills", skill.name));
       expect(skill.skillMdPath).toBe(
@@ -85,14 +90,18 @@ describe("gentle-shell registry compatibility", () => {
   it("surfaces skills that are not in the native inventory", async () => {
     // With no Pi inventory feeding the catalog, every registry skill is an
     // additional skill discovered only through the gentle-shell registry.
-    const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
+    // P1.4: use trusted project so that scope:user skills under project roots
+    // are allowed (the test focuses on registry integration, not trust).
+    const adapter = new GentleShellRegistryAdapter(logger, iso);
     const skills = await adapter.discover();
     expect(skills.length).toBeGreaterThanOrEqual(SKILLS.length);
     expect(skills.every((s) => s.origin === "gentle-shell")).toBe(true);
   });
 
   it("works inside an isolated profile without touching user roots", async () => {
-    const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
+    // P1.4: use trusted project so that scope:user skills under project roots
+    // are allowed (the test focuses on isolated profile behavior, not trust).
+    const adapter = new GentleShellRegistryAdapter(logger, iso);
     const skills = await adapter.discover();
     expect(skills.length).toBe(SKILLS.length);
     const skillsPrefix = join(iso, "skills") + sep;
@@ -104,7 +113,7 @@ describe("gentle-shell registry compatibility", () => {
   it("never modifies the registry file", async () => {
     const registryPath = join(iso, ".atl", "skill-registry.md");
     const before = await readFile(registryPath, "utf8");
-    const adapter = new GentleShellRegistryAdapter(logger, () => false, iso);
+    const adapter = new GentleShellRegistryAdapter(logger, iso);
     await adapter.discover();
     const after = await readFile(registryPath, "utf8");
     expect(after).toBe(before);

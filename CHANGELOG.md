@@ -20,9 +20,30 @@ All notable changes to Skill AutoLoader are documented in this file.
 - Updated GitHub Actions: Bun 1.5.0, new lint/typecheck/coverage/security-packaging jobs; SHA pinning, least privilege, `persist-credentials: false`, concurrency, `actionlint`, `zizmor`, and the 3-OS matrix preserved.
 - Updated `README.md`; added `docs/development-toolchain.md`; updated `docs/compatibility.md` (Bun is dev-only); added Runtime Independence rule to `docs/architecture.md`.
 
-## [v0.1.1] — 2025-12-20
+### Remediation P1.1–P2.10, R1–R5
 
-### Remediation P1.1–P2.4
+- **P1.1**: Context file path resolution fixed — `path.resolve(cf.path, contextRoot)` argument order corrected; absolute paths preserved as-is, relative paths resolved against `cwd`, missing `cwd` falls back to process cwd.
+- **P1.2**: `pathGlobs` relativization against `projectRoot` — `MatchEvaluator.matchGlobs()` now relativizes absolute context-file paths against the project root before glob evaluation. `projectRoot` propagated end-to-end from `before_agent_start` through `MatchContext`. Multiplatform: `PathOps` class uses `path.posix`/`path.win32` per path; backslashes normalized to `/` for glob engine.
+- **P1.3**: Character classes in glob patterns fixed — `[ab]`, `[a-z]`, `[^a]` emit real `[...]` classes preserving negation and ranges; malformed classes (unclosed, invalid range) safely return no match via try/catch.
+- **P1.4**: Registry trust bypass via `scope` fixed — `projectRoots` and `userRoots` separated; effective scope derived from canonical location (not registry free-text label); unknown/malformed scopes rejected; project-scoped skills rejected in untrusted projects regardless of `scope: user`; symlink targets validated against canonical roots.
+- **P1.5**: `disable-model-invocation` frontmatter parser hardened — invalid values (`1`, `0`, `null`, `"true"`, empty, etc.), duplicate keys, unclosed frontmatter, and read errors all return `invalid` (never `absent` or `enabled`). BOM handling added. Inline `#` comments inside quoted values preserved. 22 regression tests (F01–F28).
+- **P1.2**: Windows cross-volume (`C:` vs `D:`) and cross-UNC (`\\server1` vs `\\server2`) path escapes blocked — `matchGlobs()` rejects paths on different volumes/servers before relativization, even with glob `**`. Mixed Windows/POSIX root/path pairs rejected. 11 regression tests (P12-03 to P12-19).
+- **P1.6**: `ConfigRepositoryPort.write()` now requires `expectedRaw` (string | null) to prevent silent stale-snapshot overwrites. All lifecycle read+write operations converted to atomic `config.update()`. `UpdateConfiguration` uses atomic update. Per-process FIFO lock serializes all mutations per config path.
+- **P2.3**: `SkillConfig.policy` made optional (`policy?`) — `updateMatchRule()` no longer materializes `defaultPolicy` as an individual override when no individual policy exists. `ResolveSkills` applies `defaultPolicy` dynamically. Individual policies preserved on MatchRule edits. 4 regression tests.
+- **R1/R3**: Shared mutable state fully eliminated — `PiSystemPromptAdapter.sections`/`bindSections()`, `PiSkillInventoryAdapter.piSkills`/`setPiSkills()`, `Container.projectTrust` box removed. `sections`, `piSkills`, and `projectTrust` passed per-invocation through port/adapter contracts. 2 session isolation tests (S01, S02).
+- **R4**: `showLoadNotifications` preference now has runtime effect — `LoadSkills` logs a notification when skills are loaded and the preference is enabled. `softContextWarningCharacters` validated but runtime effect deferred (requires context-window info). 3 regression tests.
+- **P2.1**: `effectivePolicy` propagation verified in injected prompt output — each skill's resolved policy appears in `skill_autoloader` section, overriding `skill.policy`. 2 regression tests.
+- **P2.6**: `userSkillDirs()` verified to include all supported roots (`.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills` fallback, `CODEX_HOME` env var). No duplicates. Project root discovery works. 3 regression tests.
+
+### Testing
+
+- 221 tests across 21 files (0 failures) via `bun test` — up from 174, including new regression tests for every confirmed defect.
+- Typecheck, format, boundaries, package:check all pass.
+- New documentation: `docs/engineering/contracts.md` (verifiable contracts policy), `docs/engineering/regression-matrix.md` (traceability matrix).
+
+[v0.1.1] — 2025-12-20
+
+[v0.1.1] — 2025-12-20
 
 - **P1.1**: Pass real Pi context (`contextFiles`, `skills`, `cwd`) from `before_agent_start` to the match-rule evaluator; expanded `NormalizedBuildSystemPromptOptions` type declaration to match Pi 1.10.0 contract; `extractPrompt` uses `event.prompt` (user) / `event.message.content` (custom), never system prompt as user-prompt fallback.
 - **P1.2**: Centralized `validateMatchRule` in `domain/value-objects/match-rule.ts` — rejects missing/invalid `mode`, missing/non-string arrays, empty/whitespace-only strings, and all-empty rules; `config-repository.adapter.ts` and `lifecycle-handler.ts` use the centralized validator; no malformed rule reaches `MatchEvaluator`.

@@ -4,6 +4,7 @@
 import { describe, expect, it } from "bun:test";
 import { PiSkillInventoryAdapter } from "../../../src/adapters/outbound/pi/skill-inventory.adapter.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
+import type { PiInventorySkill } from "../../../src/application/ports/skill-catalog.port.ts";
 
 const logger: LoggerPort = {
   debug: () => {},
@@ -15,7 +16,7 @@ const logger: LoggerPort = {
 describe("PiSkillInventoryAdapter", () => {
   it("maps inventory records to domain skills with metadata", async () => {
     const adapter = new PiSkillInventoryAdapter(logger);
-    adapter.setPiSkills([
+    const piSkills: readonly PiInventorySkill[] = [
       {
         name: "rust-development",
         description: "Rust help",
@@ -34,8 +35,8 @@ describe("PiSkillInventoryAdapter", () => {
         name: "github-actions",
         filePath: "/home/agent/skills/github-actions/SKILL.md",
       },
-    ]);
-    const skills = await adapter.discover();
+    ];
+    const skills = await adapter.discover(undefined, piSkills);
     expect(skills).toHaveLength(2);
 
     const rust = skills[0] as {
@@ -78,13 +79,13 @@ describe("PiSkillInventoryAdapter", () => {
 
   it("falls back baseDir to dirname(filePath)", async () => {
     const adapter = new PiSkillInventoryAdapter(logger);
-    adapter.setPiSkills([
+    const piSkills: readonly PiInventorySkill[] = [
       {
         name: "fallback",
         filePath: "/home/agent/skills/fallback/nested/SKILL.md",
       },
-    ]);
-    const skills = await adapter.discover();
+    ];
+    const skills = await adapter.discover(undefined, piSkills);
     expect(skills[0].baseDir).toBe("/home/agent/skills/fallback/nested");
   });
 

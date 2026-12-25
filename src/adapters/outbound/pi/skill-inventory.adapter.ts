@@ -1,29 +1,9 @@
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillCatalogPort } from "../../../application/ports/skill-catalog.port.ts";
+import type { PiInventorySkill } from "../../../application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../../domain/value-objects/activation-policy.ts";
 import { dirname } from "node:path";
-
-/**
- * PiInventorySkill — the shape of one record exposed by Pi in
- * `event.systemPromptOptions.skills` (Pi Skill Inventory, authoritative).
- * The fields mirror the Pi SDK `Skill`/`SourceInfo` shape without importing
- * the Pi package (the project declares its own minimal typing for it).
- */
-export interface PiInventorySkill {
-  readonly name: string;
-  readonly description?: string;
-  readonly filePath: string;
-  readonly baseDir?: string;
-  readonly disableModelInvocation?: boolean;
-  readonly sourceInfo?: {
-    readonly path?: string;
-    readonly source?: string;
-    readonly scope?: "user" | "project" | "temporary";
-    readonly origin?: "package" | "top-level";
-    readonly baseDir?: string;
-  };
-}
 
 /**
  * DiscoveredSkill — a domain `Skill` with discovery metadata preserved on the
@@ -56,29 +36,25 @@ export interface DiscoveredSkill extends Skill {
  *   - policy: `optional` until the configuration layer resolves it (S6)
  *   - matchRule: none — the Pi inventory carries no match rules
  *
- * The Pi inbound adapter feeds the current event's inventory via
- * `setPiSkills()` before each `discover()` pass (the port exposes no
- * parameters, so per-event data is handed in explicitly).
+ * R1: no shared mutable state. Inventory records are passed per-invocation
+ * to `discover()` rather than stored on the adapter via `setPiSkills()`.
  */
 export class PiSkillInventoryAdapter implements SkillCatalogPort {
-  private piSkills: readonly PiInventorySkill[] = [];
-
   constructor(private readonly logger: LoggerPort) {}
 
   /**
-   * Feeds the inventory from the current `before_agent_start` event.
-   * Called by the Pi inbound adapter before each `discover()` pass.
+   * Discovers skills from the provided Pi inventory records (one invocation,
+   * one set of records — no cross-invocation state).
    */
-  setPiSkills(skills: readonly PiInventorySkill[]): void {
-    this.piSkills = skills;
-  }
-
-  async discover(_cwd?: string): Promise<readonly Skill[]> {
+  async discover(
+    _cwd?: string,
+    piSkills: readonly PiInventorySkill[] = [],
+  ): Promise<readonly Skill[]> {
     this.logger.debug(
-      `discovering skills from pi inventory (${this.piSkills.length} records)`,
+      `discovering skills from pi inventory (${piSkills.length} records)`,
     );
     const skills: DiscoveredSkill[] = [];
-    for (const record of this.piSkills) {
+    for (const record of piSkills) {
       const sourceInfo = record.sourceInfo;
       const scope = sourceInfo?.scope ?? "user";
       const identity = { name: record.name, scope, source: "pi" };

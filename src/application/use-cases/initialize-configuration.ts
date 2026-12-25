@@ -1,9 +1,18 @@
 import type { AutoLoaderConfig } from "../ports/config-repository.port.ts";
 import type { ConfigRepositoryPort } from "../ports/config-repository.port.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";
+import { initialAutoLoaderConfig } from "../../domain/value-objects/autoloader-config.ts";
 
 /**
  * InitializeConfiguration — use case: create the default config on first run.
+ *
+ * Contract (Option A, per product): create and persist the default config
+ * immediately on first run. Do NOT overwrite an existing config. Handle
+ * corrupt/future-version config fail-safe (log, don't write, don't crash).
+ *
+ * Uses `config.initializeIfMissing()` — an atomic check-then-write that never
+ * infers existence from content (avoiding false positives when a real config
+ * happens to contain all default values).
  */
 export class InitializeConfiguration {
   constructor(
@@ -12,9 +21,9 @@ export class InitializeConfiguration {
   ) {}
 
   async execute(): Promise<void> {
-    let existing: AutoLoaderConfig;
+    let result: { readonly created: boolean };
     try {
-      existing = await this.config.read();
+      result = await this.config.initializeIfMissing(initialAutoLoaderConfig());
     } catch (err) {
       // Un archivo corrupto o con versión futura no debe detener el ciclo de
       // vida: no se crea nada, no se lanza, solo se loggedura y se continúa.
@@ -24,22 +33,10 @@ export class InitializeConfiguration {
       );
       return;
     }
-    // If a config already exists, do not overwrite it.
-    if (existing.schemaVersion) {
+    if (result.created) {
+      this.logger.info("default configuration initialized");
+    } else {
       this.logger.debug("configuration already initialized");
-      return;
     }
-    const initial: AutoLoaderConfig = {
-      schemaVersion: 1,
-      onboarding: { completed: false, dismissed: false },
-      defaultPolicy: "optional",
-      skills: {},
-      preferences: {
-        showLoadNotifications: true,
-        softContextWarningCharacters: 50000,
-      },
-    };
-    await this.config.write(initial);
-    this.logger.info("default configuration initialized");
   }
 }

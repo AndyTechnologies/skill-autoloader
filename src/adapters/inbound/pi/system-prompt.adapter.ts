@@ -1,31 +1,34 @@
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillContent } from "../../../application/ports/skill-content.port.ts";
 import type { PromptInjectorPort } from "../../../application/ports/prompt-injector.port.ts";
+import type { ActivationPolicy } from "../../../domain/value-objects/activation-policy.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 
 /**
  * Injected skill record — the shape passed to `inject`.
+ * Carries the effective resolved policy (not the discovery default), so the
+ * prompt injector can display the actual activation policy that the use case
+ * resolved (P2.1).
  */
 export type InjectedSkill = {
   readonly skill: Skill;
   readonly content: SkillContent;
   readonly reason: string;
+  readonly effectivePolicy: ActivationPolicy;
 };
 
 /**
  * PiSystemPromptAdapter — injects loaded skills into the Pi system prompt
  * exclusively via `event.systemPromptOptions.sections.skill_autoloader` (S4).
  *
- * The `before_agent_start` inbound adapter binds the current event's mutable
- * sections via `bindSections()` before calling `inject()`/`clear()` (the port
- * exposes no event parameter, so per-event state is handed in explicitly).
+ * R3: no shared mutable state. `sections` is passed per-invocation to
+ * `inject()`/`clear()` — the adapter never stores event sections between calls.
  *
  * Never touches `systemPrompt`, `forceSystemPrompt` or `appendSystemPrompt`;
  * never rewrites gentle-shell instructions or other extensions' sections —
  * only the `skill_autoloader` key is set or removed.
  */
 export class PiSystemPromptAdapter implements PromptInjectorPort {
-  private sections: Record<string, string> | null = null;
   private readonly logger: LoggerPort;
 
   constructor(logger: LoggerPort) {
@@ -33,47 +36,38 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
   }
 
   /**
-   * Binds the mutable prompt sections of the current `before_agent_start`
-   * event. Called by the Pi inbound adapter before each inject/clear pass.
+   * Inject the selected skills' instructions into the `skill_autoloader`
+   * section of the current event's sections.
+   *
+   * `sections` is the mutable sections map of the current `before_agent_start`
+   * event (passed per-invocation — no shared state).
    */
-  bindSections(sections: Record<string, string>): void {
-    this.sections = sections;
-  }
-
-  // Implements PromptInjectorPort.inject (async contract). The body is
-  // synchronous by design: sections are bound externally before each call.
-  // eslint-disable-next-line @typescript-eslint/require-await
-  async inject(skills: readonly InjectedSkill[]): Promise<void> {
-    this.ensureSections();
+  async inject(
+    sections: Record<string, string>,
+    skills: readonly InjectedSkill[],
+  ): Promise<void> {
     if (skills.length === 0) {
       // No skills selected: remove only the skill_autoloader section.
-      delete this.sections!.skill_autoloader;
+      delete sections.skill_autoloader;
       this.logger.debug(
         "removed skill_autoloader section (no skills selected)",
       );
       return;
     }
-    this.sections!.skill_autoloader = buildInstructions(skills);
+    sections.skill_autoloader = buildInstructions(skills);
     this.logger.debug(
       `injected ${skills.length} skill(s) into skill_autoloader section`,
     );
   }
 
-  // async per PromptInjectorPort contract; body is synchronous by design.
-  /* eslint-disable-next-line @typescript-eslint/require-await */
-  async clear(): Promise<void> {
-    if (this.sections) {
-      delete this.sections.skill_autoloader;
-      this.logger.debug("cleared skill_autoloader section");
-    }
-  }
-
-  private ensureSections(): void {
-    if (!this.sections) {
-      throw new Error(
-        "PiSystemPromptAdapter: no system prompt sections bound; call bindSections before inject",
-      );
-    }
+  /**
+   * Remove only the skill_autoloader section when no skills are selected.
+   *
+   * `sections` is the mutable sections map of the current event.
+   */
+  async clear(sections: Record<string, string>): Promise<void> {
+    delete sections.skill_autoloader;
+    this.logger.debug("cleared skill_autoloader section");
   }
 }
 
@@ -95,12 +89,12 @@ function buildInstructions(skills: readonly InjectedSkill[]): string {
   );
   lines.push("");
 
-  for (const { skill, content, reason } of skills) {
+  for (const { skill, content, reason, effectivePolicy } of skills) {
     const fenceSize = maxBacktickRun(content.content) + 1;
     const fence = "`".repeat(Math.max(fenceSize, 3));
     lines.push(`# Skill: ${skill.identity.name}`);
     lines.push(`- origin: ${skill.origin}`);
-    lines.push(`- policy: ${skill.policy}`);
+    lines.push(`- policy: ${effectivePolicy}`);
     lines.push(`- activation reason: ${reason}`);
     lines.push(`- baseDir: ${skill.baseDir}`);
     lines.push(`- path: ${skill.skillMdPath}`);

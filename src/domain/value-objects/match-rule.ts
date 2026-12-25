@@ -81,6 +81,7 @@ function _isNonEmptyStringArray(value: unknown): value is readonly string[] {
 /**
  * Validate a match rule value. Throws `CorruptConfigurationError` when the
  * rule is malformed:
+ * - `null` is rejected explicitly.
  * - `mode` must be `"any"` or `"all"` (required).
  * - `promptTerms`, `extensions`, `pathGlobs` must be arrays of strings
  *   (required, not optional/undefined). Empty arrays are allowed per
@@ -92,6 +93,9 @@ function _isNonEmptyStringArray(value: unknown): value is readonly string[] {
  * can silently reach the MatchEvaluator (P1.2).
  */
 export function validateMatchRule(value: unknown): asserts value is MatchRule {
+  if (value === null) {
+    throw new CorruptConfigurationError("matchRule must not be null");
+  }
   if (!isPlainObject(value)) {
     throw new CorruptConfigurationError("matchRule must be a JSON object");
   }
@@ -125,4 +129,30 @@ export function validateMatchRule(value: unknown): asserts value is MatchRule {
       "matchRule must have at least one condition in promptTerms, extensions or pathGlobs",
     );
   }
+}
+
+/**
+ * DisableModelInvocation — discriminated result of parsing the
+ * `disable-model-invocation` frontmatter key in a SKILL.md file.
+ *
+ * The distinction matters for fail-safe behavior: any invalid or ambiguous
+ * input (including read errors) must NOT silently enable automatic
+ * invocation. Consumers must treat anything except `enabled` as "not
+ * automatically invoked".
+ */
+export type DisableModelInvocation =
+  | { readonly kind: "enabled" } // explicit `true`
+  | { readonly kind: "disabled" } // explicit `false`
+  | { readonly kind: "absent" } // property not present
+  | { readonly kind: "invalid"; readonly reason: string }; // malformed/invalid/error
+
+/**
+ * True only when the skill explicitly declares `disable-model-invocation: true`.
+ * Everything else (absent, invalid, unreadable) means automatic invocation is
+ * NOT disabled — i.e. the skill follows its configured/automatic policy.
+ */
+export function isDisableModelInvocationEnabled(
+  dmi: DisableModelInvocation,
+): dmi is { readonly kind: "enabled" } {
+  return dmi.kind === "enabled";
 }

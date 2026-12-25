@@ -118,14 +118,22 @@ describe("FilesystemSkillContentReader", () => {
     };
     const injected: unknown[] = [];
     const injector: PromptInjectorPort = {
-      bindSections: () => {},
-      inject: async (skills) => {
+      inject: async (_sections: any, skills: any) => {
         injected.push(...skills);
       },
-      clear: async () => {},
+      clear: async (_sections: any) => {},
     };
-    const useCase = new LoadSkills(catalog, reader, injector, logger);
-    const loaded = await useCase.execute([broken], (s) => `reason:${s.name}`);
+    const useCase = new LoadSkills(catalog, reader, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: false,
+        softContextWarningCharacters: 50000,
+      }),
+    );
+    const loaded = await useCase.execute(
+      {},
+      [broken],
+      (s) => `reason:${s.name}`,
+    );
     expect(loaded).toEqual([]);
     expect(injected).toEqual([]);
   });
