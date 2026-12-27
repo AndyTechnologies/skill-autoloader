@@ -2,7 +2,11 @@ import type { Skill } from "../../domain/entities/skill.ts";
 import { skillIdToString } from "../../domain/value-objects/skill-id.ts";
 import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../domain/value-objects/activation-policy.ts";
-import type { MatchRule } from "../../domain/value-objects/match-rule.ts";
+import type {
+  MatchRule,
+  DisableModelInvocation,
+} from "../../domain/value-objects/match-rule.ts";
+import { shouldBlockAutoInvocation } from "../../domain/value-objects/match-rule.ts";
 import { PolicyResolver } from "../../domain/services/policy-resolver.ts";
 import type { SkillCatalogPort } from "../ports/skill-catalog.port.ts";
 import type { ConfigRepositoryPort } from "../ports/config-repository.port.ts";
@@ -18,6 +22,24 @@ export interface ResolvedSkill {
   readonly policySource: "configured" | "default";
   readonly matchRule?: MatchRule;
   readonly reason: string;
+}
+
+/**
+ * Mapea un valor booleano opcional (configuración de la skill o skill
+ * descubierta) al tipo discriminado `DisableModelInvocation` para poder
+ * reutilizar `shouldBlockAutoInvocation` como única implementación del
+ * contrato "enabled || invalid" (P1.5 fail-closed).
+ *
+ * `true` → `enabled`, `false` → `disabled`, ausencia → `absent`. Nunca
+ * produce `invalid`: ese caso solo surge al parsear el frontmatter del
+ * SKILL.md en el adaptador de registro (P2.7).
+ */
+function toDisableModelInvocation(
+  value: boolean | undefined,
+): DisableModelInvocation {
+  if (value === true) return { kind: "enabled" };
+  if (value === false) return { kind: "disabled" };
+  return { kind: "absent" };
 }
 
 /**
@@ -61,11 +83,18 @@ export class ResolveSkills {
         defaultPolicy: effectiveDefault,
         matchRule: configured?.matchRule,
         // P1.5: disableModelInvocation se propaga desde cualquiera de las dos
-        // fuentes; si alguna es true, el skill queda bajo la restricción.
-        // Tanto SkillConfig del puerto como Skill del dominio declaran el campo.
+        // fuentes (configuración de la skill o skill descubierta). Cada booleano
+        // se mapea a `DisableModelInvocation` y se evalúa con
+        // `shouldBlockAutoInvocation`, la única implementación del contrato
+        // "enabled || invalid" (fail-closed): no hay una segunda lógica de
+        // bloqueo aparte del helper.
         disableModelInvocation:
-          configured?.disableModelInvocation === true ||
-          skill.disableModelInvocation === true,
+          shouldBlockAutoInvocation(
+            toDisableModelInvocation(configured?.disableModelInvocation),
+          ) ||
+          shouldBlockAutoInvocation(
+            toDisableModelInvocation(skill.disableModelInvocation),
+          ),
       });
       resolved.push({
         skill,

@@ -37,19 +37,10 @@ class FakeCatalog implements SkillCatalogPort {
 }
 
 class FakeConfigRepository implements ConfigRepositoryPort {
-  writes = 0;
-
   constructor(private readonly config: AutoLoaderConfig) {}
 
   async read(): Promise<AutoLoaderConfig> {
     return this.config;
-  }
-
-  async write(
-    _config: AutoLoaderConfig,
-    _expectedRaw: string | null,
-  ): Promise<void> {
-    this.writes += 1;
   }
 
   async reset(): Promise<void> {

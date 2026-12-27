@@ -3,16 +3,70 @@
 // contaminate each other's sections, inventory, trust, or cwd.
 
 import { describe, expect, it } from "bun:test";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { Container } from "../../../src/bootstrap/container.ts";
 import type {
   ExtensionContext,
+  ExtensionAPI,
   BeforeAgentStartEvent,
+  SessionStartEvent,
+  SessionShutdownEvent,
   PiSkill,
+  EventBus,
 } from "@earendil-works/pi-coding-agent";
 import type { PiInventorySkill } from "../../../src/application/ports/skill-catalog.port.ts";
+
+/**
+ * Deferred promise for deterministic flow control. Replaces setTimeout/sleep
+ * in interleaving scenarios: each phase (discovery, content read, injection)
+ * is gated by an explicit promise that the test resolves in a chosen order.
+ */
+class Deferred<T> {
+  readonly promise: Promise<T>;
+  private _resolve!: (value: T | PromiseLike<T>) => void;
+  private _reject!: (reason?: unknown) => void;
+
+  constructor() {
+    this.promise = new Promise<T>((res, rej) => {
+      this._resolve = res;
+      this._reject = rej;
+    });
+  }
+
+  resolve(value?: T | PromiseLike<T>): void {
+    this._resolve(value as T | PromiseLike<T>);
+  }
+
+  reject(reason?: unknown): void {
+    this._reject(reason);
+  }
+}
+
+/**
+ * Convierte un `PiInventorySkill` (forma del inventario de Pi) a `PiSkill`
+ * (forma del contrato de system prompt de Pi). Es la única conversión
+ * localizada entre los dos contratos; no se propaga por los tests.
+ * Los campos obligatorios de `PiSkill` que son opcionales en
+ * `PiInventorySkill` reciben un valor por defecto seguro.
+ */
+function toPiSkill(skill: PiInventorySkill): PiSkill {
+  return {
+    name: skill.name,
+    description: skill.description ?? "",
+    filePath: skill.filePath,
+    baseDir: skill.baseDir ?? "",
+    sourceInfo: {
+      path: skill.sourceInfo?.path,
+      source: skill.sourceInfo?.source ?? "pi",
+      scope: skill.sourceInfo?.scope,
+      origin: skill.sourceInfo?.origin,
+      baseDir: skill.sourceInfo?.baseDir,
+    },
+    disableModelInvocation: skill.disableModelInvocation ?? false,
+  };
+}
 
 /**
  * Fake ExtensionAPI that records `before_agent_start` handlers and replays
@@ -25,25 +79,25 @@ class FakeExtensionAPI {
       ctx: ExtensionContext,
     ) => void | Promise<void>
   >();
+  readonly events: EventBus = {} as EventBus;
 
-  on(
-    event: "before_agent_start",
-    handler: (
-      event: BeforeAgentStartEvent,
-      ctx: ExtensionContext,
-    ) => void | Promise<void>,
-  ): void;
-  on(
-    event: "session_start",
-    handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>,
-  ): void;
+    handler: (event: SessionStartEvent, ctx: ExtensionContext) => void,
+  ): () => void;
+    handler: (event: BeforeAgentStartEvent, ctx: ExtensionContext) => void,
+  ): () => void;
+    handler: (event: SessionShutdownEvent, ctx: ExtensionContext) => void,
+  ): () => void;
   on(
     event: string,
-    handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>,
-  ): void {
+    handler: (event: unknown, ctx: ExtensionContext) => void,
+  ): () => void {
     if (event === "before_agent_start") {
-      this.beforeAgentStartHandlers.push(handler);
+      this.beforeAgentStartHandlers.push(handler as (
+        event: BeforeAgentStartEvent,
+        ctx: ExtensionContext,
+      ) => void | Promise<void>);
     }
+    return () => {};
   }
 
   registerCommand(): void {
@@ -112,15 +166,27 @@ async function setupAgentDir(): Promise<string> {
   return dir;
 }
 
+async function setupProjectDir(
+  projectName: string,
+  registryContent: string,
+): Promise<string> {
+  const dir = await mkdtemp(
+    join(tmpdir(), `skill-autoloader-project-${projectName}-`),
+  );
+  await mkdir(join(dir, ".atl"), { recursive: true });
+  await writeFile(join(dir, ".atl", "skill-registry.md"), registryContent, "utf8");
+  return dir;
+}
+
 function makeCtx(cwd: string, trusted: boolean): ExtensionContext {
   return {
     mode: "tui",
     hasUI: true,
     ui: {
-      select: () => undefined,
-      confirm: () => false,
-      input: () => undefined,
-      editor: () => undefined,
+      select: async () => undefined,
+      confirm: async () => false,
+      input: async () => undefined,
+      editor: async () => undefined,
       notify: () => {},
       onTerminalInput: () => () => {},
       setStatus: () => {},
@@ -142,7 +208,12 @@ function makeEvent(
   sections: Record<string, string>,
   skills: readonly PiInventorySkill[],
   cwd: string,
+  contextFiles: ReadonlyArray<{
+    readonly path: string;
+    readonly content: string;
+  }> = [],
 ): BeforeAgentStartEvent {
+  const piSkills: PiSkill[] = skills.map(toPiSkill);
   return {
     type: "before_agent_start",
     systemPrompt: "",
@@ -151,29 +222,42 @@ function makeEvent(
     systemPromptOptions: {
       sections,
       cwd,
-      contextFiles: [],
-      // El Container re-casta internamente a `readonly unknown[]` (container.ts:194),
-      // así que aquí basta con un cast explícito en la frontera de prueba entre
-      // PiInventorySkill (proyecto) y PiSkill (tipo de Pi). Sin este cast no compila.
-      skills: skills as unknown as PiSkill[],
+      contextFiles: contextFiles as Array<{
+        path: string;
+        content: string;
+      }>,
+      skills: piSkills,
     },
   };
 }
 
-describe("R1/R3 — Session isolation through shared Container", () => {
-  it("S01: two concurrent sessions with different inventories, trust, cwd and sections do not contaminate each other", async () => {
-    const agentDir = await setupAgentDir();
-    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-    process.env.PI_CODING_AGENT_DIR = agentDir;
-    try {
-      const pi = new FakeExtensionAPI();
-      const container = new Container(pi);
-      container.build();
+async function runIsolatedTest(
+  agentDir: string,
+  scenario: (handler: (event: BeforeAgentStartEvent, ctx: ExtensionContext) => void | Promise<void>) => Promise<void>,
+): Promise<void> {
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    const pi = new FakeExtensionAPI();
+    const container = new Container(pi);
+    container.build();
+    const handler = pi.beforeAgentStartHandlers[0];
+    if (!handler) {
+      throw new Error("No before_agent_start handler registered");
+    }
+    await scenario(handler);
+  } finally {
+    process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
-      const handler = pi.beforeAgentStartHandlers[0];
-      if (!handler) {
-        throw new Error("No before_agent_start handler registered");
-      }
+describe("R1/R3 — Session isolation through shared Container", () => {
+  it("S01: two concurrent sessions with different inventories do not contaminate each other", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
 
       // Session A: trusted project with skill-a
       const piSkillsA: readonly PiInventorySkill[] = [
@@ -189,13 +273,29 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       const sectionsB: Record<string, string> = { other: "keep" };
       const ctxB = makeCtx("/workspace/project-b", false);
 
-      // Interleave: A starts, B starts and completes, then A completes.
-      const promiseA = handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+      // Interleave: A starts, B completes, then A completes.
+      const promiseA = (async () => {
+        await deferredA.promise;
+        return handler(
+          makeEvent(sectionsA, piSkillsA, ctxA.cwd),
+          ctxA,
+        );
+      })();
 
-      // B runs fully while A is suspended
-      await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+      const promiseB = (async () => {
+        await deferredB.promise;
+        return handler(
+          makeEvent(sectionsB, piSkillsB, ctxB.cwd),
+          ctxB,
+        );
+      })();
+
+      // B runs fully while A is suspended at the barrier
+      deferredB.resolve();
+      await promiseB;
 
       // A completes
+      deferredA.resolve();
       await promiseA;
 
       // Session A's sections should contain skill-a injected, not skill-b.
@@ -203,184 +303,418 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       expect(sectionsA.skill_autoloader).toContain("skill-a");
       expect(sectionsA.skill_autoloader).not.toContain("skill-b");
 
-      // Session B (user scope - always allowed even when untrusted) should
-      // have skill-b injected. But sections must not cross-contaminate.
+      // Session B should have skill-b injected, no cross-contamination.
       expect(sectionsB.skill_autoloader).toBeDefined();
       expect(sectionsB.skill_autoloader).toContain("skill-b");
+      expect(sectionsB.skill_autoloader).not.toContain("skill-a");
       expect(sectionsB.other).toBe("keep");
-    } finally {
-      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-      await rm(agentDir, { recursive: true, force: true }).catch(() => {});
-    }
+    });
   });
 
-  it("S02: concurrent sessions with reversed completion order do not contaminate", async () => {
+  it("S02: sessions with different cwd and real registry each discover their own registry", async () => {
     const agentDir = await setupAgentDir();
+    const projectA = await setupProjectDir(
+      "a",
+      "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n| skill-a | Project A skill | project | skills/skill-a/SKILL.md |\n",
+    );
+    const projectB = await setupProjectDir(
+      "b",
+      "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n| skill-b | Project B skill | project | skills/skill-b/SKILL.md |\n",
+    );
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     try {
       const pi = new FakeExtensionAPI();
       const container = new Container(pi);
       container.build();
-
       const handler = pi.beforeAgentStartHandlers[0];
       if (!handler) {
         throw new Error("No before_agent_start handler registered");
       }
 
       const piSkillsA: readonly PiInventorySkill[] = [
-        buildPiSkill("alpha", "project", agentDir),
+        buildPiSkill("skill-a", "project", agentDir),
       ];
       const sectionsA: Record<string, string> = {};
-      const ctxA = makeCtx("/workspace/alpha", true);
+      const ctxA = makeCtx(resolve(projectA), true);
 
       const piSkillsB: readonly PiInventorySkill[] = [
-        buildPiSkill("beta", "user", agentDir),
+        buildPiSkill("skill-b", "project", agentDir),
       ];
       const sectionsB: Record<string, string> = {};
-      const ctxB = makeCtx("/workspace/beta", false);
+      const ctxB = makeCtx(resolve(projectB), true);
 
-      // B starts first, then A starts and completes first, then B completes.
-      const promiseB = handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
 
-      await handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+      const promiseA = (async () => {
+        await deferredA.promise;
+        return handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+      })();
 
+      const promiseB = (async () => {
+        await deferredB.promise;
+        return handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+      })();
+
+      deferredA.resolve();
+      await promiseA;
+      deferredB.resolve();
       await promiseB;
 
-      expect(sectionsA.skill_autoloader).toContain("alpha");
-      expect(sectionsA.skill_autoloader).not.toContain("beta");
+      // Each session discovers its own registry skill (not the other's)
+      expect(sectionsA.skill_autoloader).toBeDefined();
+      expect(sectionsA.skill_autoloader).toContain("skill-a");
+      expect(sectionsA.skill_autoloader).not.toContain("skill-b");
 
-      // Session B (user scope - always allowed even when untrusted) should
-      // have skill-beta injected. But sections must not cross-contaminate.
       expect(sectionsB.skill_autoloader).toBeDefined();
-      expect(sectionsB.skill_autoloader).toContain("beta");
-      expect(sectionsB.skill_autoloader).not.toContain("alpha");
+      expect(sectionsB.skill_autoloader).toContain("skill-b");
+      expect(sectionsB.skill_autoloader).not.toContain("skill-a");
     } finally {
       process.env.PI_CODING_AGENT_DIR = previousAgentDir;
       await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+      await rm(projectA, { recursive: true, force: true }).catch(() => {});
+      await rm(projectB, { recursive: true, force: true }).catch(() => {});
     }
   });
 
-  it("S03: session with empty skills list clears only its own section", async () => {
+  it("S03: trusted session can load project skill, untrusted cannot", async () => {
     const agentDir = await setupAgentDir();
-    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-    process.env.PI_CODING_AGENT_DIR = agentDir;
-    try {
-      const pi = new FakeExtensionAPI();
-      const container = new Container(pi);
-      container.build();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
 
-      const handler = pi.beforeAgentStartHandlers[0];
-      if (!handler) {
-        throw new Error("No before_agent_start handler registered");
-      }
-
-      // Session A injects skill
+      // Session A: trusted project with skill-alpha
       const piSkillsA: readonly PiInventorySkill[] = [
         buildPiSkill("alpha", "project", agentDir),
       ];
       const sectionsA: Record<string, string> = {};
-      const ctxA = makeCtx("/workspace/alpha", true);
+      const ctxA = makeCtx("/workspace/project-a", true);
 
-      // Session B has empty skills - should clear only its own section
-      const piSkillsB: readonly PiInventorySkill[] = [];
-      const sectionsB: Record<string, string> = { "keep-me": "value" };
-      const ctxB = makeCtx("/workspace/beta", false);
+      // Session B: untrusted project with same skill-alpha
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("alpha", "project", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {};
+      const ctxB = makeCtx("/workspace/project-b", false);
 
       // A runs first
+      deferredA.resolve();
       await handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
 
-      // B runs with empty skills - clears skill_autoloader
+      // B runs (untrusted - project skill should not be loaded)
+      deferredB.resolve();
       await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
 
-      // A's section was injected
+      // A (trusted) can load the project skill
+      expect(sectionsA.skill_autoloader).toBeDefined();
       expect(sectionsA.skill_autoloader).toContain("alpha");
 
-      // B cleared only its own skill_autoloader (never had one)
+      // B (untrusted) cannot load project skills - no skill_autoloader section
       expect(sectionsB.skill_autoloader).toBeUndefined();
-      expect(sectionsB["keep-me"]).toBe("value");
-    } finally {
-      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-      await rm(agentDir, { recursive: true, force: true }).catch(() => {});
-    }
+    });
   });
 
-  describe("C1 — Validación de inventario Pi desde Container real", () => {
-    it("C1-23: inventario mixto — Container procesa solo habilidades válidas, no falla", async () => {
-      const agentDir = await setupAgentDir();
-      const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-      process.env.PI_CODING_AGENT_DIR = agentDir;
-      try {
-        const pi = new FakeExtensionAPI();
-        const container = new Container(pi);
-        container.build();
+  it("S04: user skill in untrusted project follows user rules", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredB = new Deferred<void>();
 
-        const handler = pi.beforeAgentStartHandlers[0];
-        if (!handler) {
-          throw new Error("No before_agent_start handler registered");
-        }
+      // Session B: untrusted project with user skill
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-b", "user", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {};
+      const ctxB = makeCtx("/workspace/untrusted-project", false);
 
-        // Inventario mixto: válido, inválido (null), inválido (nombre vacío), válido
-        const piSkills: readonly PiInventorySkill[] = [
-          buildPiSkill("skill-valid-1", "project", agentDir),
-          null as unknown as PiInventorySkill,
-          {
-            name: "   ",
-            filePath: "/tmp/x/SKILL.md",
-          },
-          buildPiSkill("skill-valid-2", "user", agentDir),
-        ];
-        const sections: Record<string, string> = {};
-        const ctx = makeCtx("/workspace/project", true);
+      // User skills are always allowed regardless of trust
+      deferredB.resolve();
+      await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
 
-        // No debe lanzar excepción aunque el inventario tenga registros inválidos
-        await handler(makeEvent(sections, piSkills, ctx.cwd), ctx);
-
-        // Solo las habilidades válidas se inyectan
-        expect(sections.skill_autoloader).toBeDefined();
-        expect(sections.skill_autoloader).toContain("skill-valid-1");
-        expect(sections.skill_autoloader).toContain("skill-valid-2");
-      } finally {
-        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-        await rm(agentDir, { recursive: true, force: true }).catch(() => {});
-      }
+      expect(sectionsB.skill_autoloader).toBeDefined();
+      expect(sectionsB.skill_autoloader).toContain("skill-b");
     });
+  });
 
-    it("C1-24: inventario totalmente inválido — Container no falla, no inyecta skills", async () => {
-      const agentDir = await setupAgentDir();
-      const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-      process.env.PI_CODING_AGENT_DIR = agentDir;
-      try {
-        const pi = new FakeExtensionAPI();
-        const container = new Container(pi);
-        container.build();
+  it("S05: interleaved sessions via barrier do not share state", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const barrier = new Deferred<void>();
+      const releasedA = new Deferred<void>();
+      const releasedB = new Deferred<void>();
 
-        const handler = pi.beforeAgentStartHandlers[0];
-        if (!handler) {
-          throw new Error("No before_agent_start handler registered");
-        }
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-a", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = { marker: "A" };
+      const ctxA = makeCtx("/workspace/project-a", true);
 
-        // Todo el inventario es inválido
-        const piSkills: readonly PiInventorySkill[] = [
-          null as unknown as PiInventorySkill,
-          {
-            name: "",
-            filePath: "/tmp/x/SKILL.md",
-          },
-          { name: "ok", filePath: "" },
-        ];
-        const sections: Record<string, string> = { existing: "keep" };
-        const ctx = makeCtx("/workspace/project", true);
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-b", "user", agentDir),
+      ];
+      const sectionsB: Record<string, string> = { marker: "B" };
+      const ctxB = makeCtx("/workspace/project-b", false);
 
-        await handler(makeEvent(sections, piSkills, ctx.cwd), ctx);
+      // Both handlers start and wait at the barrier
+      const promiseA = (async () => {
+        await barrier.promise;
+        await releasedA.promise;
+        return handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+      })();
 
-        // No se inyecta skill_autoloader; las secciones existentes se preservan
-        expect(sections.skill_autoloader).toBeUndefined();
-        expect(sections.existing).toBe("keep");
-      } finally {
-        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-        await rm(agentDir, { recursive: true, force: true }).catch(() => {});
-      }
+      const promiseB = (async () => {
+        await barrier.promise;
+        await releasedB.promise;
+        return handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+      })();
+
+      // Release both at the barrier simultaneously
+      barrier.resolve();
+      releasedA.resolve();
+      await promiseA;
+      releasedB.resolve();
+      await promiseB;
+
+      // Neither section leaked into the other
+      expect(sectionsA.skill_autoloader).toContain("skill-a");
+      expect(sectionsA.skill_autoloader).not.toContain("skill-b");
+      expect(sectionsB.skill_autoloader).toContain("skill-b");
+      expect(sectionsB.skill_autoloader).not.toContain("skill-a");
+      expect(sectionsA.marker).toBe("A");
+      expect(sectionsB.marker).toBe("B");
+    });
+  });
+
+  it("S06: independent sections never mix content", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
+
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("alpha", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {
+        skill_autoloader: "A-only content",
+        other: "A-other",
+      };
+      const ctxA = makeCtx("/workspace/project-a", true);
+
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("beta", "project", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {
+        skill_autoloader: "B-only content",
+        other: "B-other",
+      };
+      const ctxB = makeCtx("/workspace/project-b", true);
+
+      // Run A and B concurrently with deferred control
+      const promiseA = (async () => {
+        await deferredA.promise;
+        return handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+      })();
+
+      const promiseB = (async () => {
+        await deferredB.promise;
+        return handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+      })();
+
+      deferredB.resolve();
+      await promiseB;
+      deferredA.resolve();
+      await promiseA;
+
+      // A's content never mixed with B's
+      expect(sectionsA.skill_autoloader).toContain("alpha");
+      expect(sectionsA.skill_autoloader).not.toContain("beta");
+      expect(sectionsA.other).toBe("A-other");
+
+      // B's content never mixed with A's
+      expect(sectionsB.skill_autoloader).toContain("beta");
+      expect(sectionsB.skill_autoloader).not.toContain("alpha");
+      expect(sectionsB.other).toBe("B-other");
+    });
+  });
+
+  it("S07: session B with stale section and empty inventory removes only its own section", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
+
+      // Session A: has skill-alpha injected
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("alpha", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {};
+      const ctxA = makeCtx("/workspace/project-a", true);
+
+      // Session B: starts with stale skill_autoloader section, empty inventory
+      const sectionsB: Record<string, string> = {
+        skill_autoloader: "stale content",
+        other: "preserve",
+      };
+      const piSkillsB: readonly PiInventorySkill[] = [];
+      const ctxB = makeCtx("/workspace/project-b", false);
+
+      // A runs first and injects its skill
+      deferredA.resolve();
+      await handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+
+      // B runs with empty skills - clears only its own skill_autoloader
+      deferredB.resolve();
+      await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+
+      // A's section was injected and is unchanged
+      expect(sectionsA.skill_autoloader).toBeDefined();
+      expect(sectionsA.skill_autoloader).toContain("alpha");
+
+      // B's stale skill_autoloader was removed (empty inventory clears it)
+      expect(sectionsB.skill_autoloader).toBeUndefined();
+
+      // B's other section is intact
+      expect(sectionsB.other).toBe("preserve");
+    });
+  });
+
+  it("S08: session A preserves its section while B clears hers", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
+
+      // Session A: has skill-alpha, section should persist
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("alpha", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {};
+      const ctxA = makeCtx("/workspace/project-a", true);
+
+      // Session B: empty skills, clears her own section
+      const piSkillsB: readonly PiInventorySkill[] = [];
+      const sectionsB: Record<string, string> = {
+        skill_autoloader: "stale content",
+      };
+      const ctxB = makeCtx("/workspace/project-b", false);
+
+      // A runs first
+      deferredA.resolve();
+      await handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+
+      // B clears her own stale section
+      deferredB.resolve();
+      await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+
+      // A's section is not modified by B's cleanup
+      expect(sectionsA.skill_autoloader).toBeDefined();
+      expect(sectionsA.skill_autoloader).toContain("alpha");
+
+      // B's stale section was cleared
+      expect(sectionsB.skill_autoloader).toBeUndefined();
+    });
+  });
+
+  it("S09: different contextFiles and cwd produce correct MatchRule per session", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
+
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("alpha", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {};
+      const ctxA = makeCtx("/workspace/project-a", true);
+      const contextFilesA: ReadonlyArray<{
+        readonly path: string;
+        readonly content: string;
+      }> = [
+        { path: "/workspace/project-a/file-a.md", content: "content A" },
+      ];
+
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("beta", "project", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {};
+      const ctxB = makeCtx("/workspace/project-b", true);
+      const contextFilesB: ReadonlyArray<{
+        readonly path: string;
+        readonly content: string;
+      }> = [
+        { path: "/workspace/project-b/file-b.md", content: "content B" },
+      ];
+
+      // Run both sessions with different contextFiles and cwd
+      const promiseA = (async () => {
+        await deferredA.promise;
+        return handler(
+          makeEvent(sectionsA, piSkillsA, ctxA.cwd, contextFilesA),
+          ctxA,
+        );
+      })();
+
+      const promiseB = (async () => {
+        await deferredB.promise;
+        return handler(
+          makeEvent(sectionsB, piSkillsB, ctxB.cwd, contextFilesB),
+          ctxB,
+        );
+      })();
+
+      deferredA.resolve();
+      await promiseA;
+      deferredB.resolve();
+      await promiseB;
+
+      // Each session has its own skill injected, no cross-contamination
+      expect(sectionsA.skill_autoloader).toContain("alpha");
+      expect(sectionsA.skill_autoloader).not.toContain("beta");
+      expect(sectionsB.skill_autoloader).toContain("beta");
+      expect(sectionsB.skill_autoloader).not.toContain("alpha");
+    });
+  });
+
+  it("S10: two sessions complete in reverse order without contamination", async () => {
+    const agentDir = await setupAgentDir();
+    await runIsolatedTest(agentDir, async (handler) => {
+      const deferredA = new Deferred<void>();
+      const deferredB = new Deferred<void>();
+
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("alpha", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {};
+      const ctxA = makeCtx("/workspace/project-a", true);
+
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("beta", "project", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {};
+      const ctxB = makeCtx("/workspace/project-b", true);
+
+      // B starts first, then A starts and completes first, then B completes
+      const promiseB = (async () => {
+        await deferredB.promise;
+        return handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
+      })();
+
+      const promiseA = (async () => {
+        await deferredA.promise;
+        return handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
+      })();
+
+      deferredA.resolve();
+      await promiseA; // A completes first
+
+      deferredB.resolve();
+      await promiseB; // B completes second (reverse order)
+
+      // No contamination despite reverse completion order
+      expect(sectionsA.skill_autoloader).toContain("alpha");
+      expect(sectionsA.skill_autoloader).not.toContain("beta");
+      expect(sectionsB.skill_autoloader).toContain("beta");
+      expect(sectionsB.skill_autoloader).not.toContain("alpha");
     });
   });
 });

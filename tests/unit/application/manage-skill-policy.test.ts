@@ -43,24 +43,6 @@ function makeConfigRepository(
         },
       };
     },
-    async write(
-      _config: AutoLoaderConfig,
-      _expectedRaw: string | null,
-    ): Promise<void> {
-      storedConfig = {
-        schemaVersion: _config.schemaVersion ?? 1,
-        onboarding: {
-          completed: _config.onboarding?.completed ?? false,
-          dismissed: _config.onboarding?.dismissed ?? false,
-        },
-        defaultPolicy: _config.defaultPolicy ?? "optional",
-        skills: { ..._config.skills },
-        preferences: {
-          showLoadNotifications:
-            _config.preferences?.showLoadNotifications ?? true,
-        },
-      };
-    },
     async reset(): Promise<void> {
       storedConfig = {
         schemaVersion: 1,
@@ -284,15 +266,6 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     async read(): Promise<AutoLoaderConfig> {
       return { ...this.stored, skills: { ...this.stored.skills } };
     }
-    async write(
-      _config: AutoLoaderConfig,
-      _expectedRaw: string | null,
-    ): Promise<void> {
-      this.stored = {
-        ..._config,
-        skills: { ..._config.skills },
-      };
-    }
     async reset(): Promise<void> {
       this.stored = {
         schemaVersion: 1,
@@ -412,21 +385,18 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     });
     const useCase = new ManageSkillPolicy(repo, makeLogger());
 
-    await repo.write({
-      ...(await repo.read()),
-      skills: {
-        [baseKey]: {
-          identity: baseKey,
-          policy: "always",
-          matchRule: {
-            mode: "any",
-            promptTerms: ["old"],
-            extensions: [],
-            pathGlobs: [],
-          },
+    // Simulate a concurrent policy change through the port's modification
+    // operation (`update()` is the sole public modification path on the port).
+    await repo.update(async (cfg) => ({
+      config: {
+        ...cfg,
+        skills: {
+          ...cfg.skills,
+          [baseKey]: { ...cfg.skills[baseKey], policy: "always" },
         },
       },
-    });
+      result: undefined,
+    }));
 
     await useCase.updateMatchRule(baseId, {
       mode: "any",
@@ -623,5 +593,23 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     const readCfg = await repo.read();
     expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
     expect(readCfg.defaultPolicy).toBe("never");
+  });
+
+  it("update() persists the mutator's returned config and returns its result (mock contract)", async () => {
+    const repo = makeRepo({
+      defaultPolicy: "optional",
+      skills: {},
+    });
+
+    const { config, result } = await repo.update(async (cfg) => ({
+      config: { ...cfg, defaultPolicy: "always" },
+      result: "policy-updated",
+    }));
+
+    expect(config.defaultPolicy).toBe("always");
+    expect(result).toBe("policy-updated");
+
+    const persisted = await repo.read();
+    expect(persisted.defaultPolicy).toBe("always");
   });
 });

@@ -53,7 +53,7 @@ export function userSkillDirs({
   codexHome,
 }: {
   home?: string;
-  codexHome?: string;
+  codexHome?: string | null;
 }): string[] {
   const resolvedHome = home ?? homedir();
   const dirs: string[] = [
@@ -79,10 +79,18 @@ export function userSkillDirs({
     joinUserRoot(resolvedHome, ".hermes", "skills"),
     joinUserRoot(resolvedHome, ".trae", "skills"),
   ];
-  const effectiveCodexHome = codexHome ?? process.env.CODEX_HOME;
+  // `codexHome === undefined` → use process.env.CODEX_HOME, falling back to
+  // ~/.codex/skills when unset. `codexHome === null` → explicitly disabled:
+  // no CODEX_HOME/skills and no ~/.codex/skills fallback.
+  let effectiveCodexHome: string | undefined;
+  if (codexHome === undefined) {
+    effectiveCodexHome = process.env.CODEX_HOME;
+  } else if (codexHome !== null) {
+    effectiveCodexHome = codexHome;
+  }
   if (effectiveCodexHome) {
     dirs.push(resolve(effectiveCodexHome, "skills"));
-  } else {
+  } else if (codexHome === undefined) {
     // Fallback: add .codex/skills under home when CODEX_HOME is not defined
     const fallback = resolve(resolvedHome, ".codex", "skills");
     // Avoid duplicate if already present
@@ -103,7 +111,7 @@ function joinUserRoot(home: string, ...parts: string[]): string {
  */
 function separateSkillRoots(
   cwd: string,
-  { home, codexHome }: { home?: string; codexHome?: string },
+  { home, codexHome }: { home?: string; codexHome?: string | null },
 ): {
   projectRoots: string[];
   userRoots: string[];
@@ -125,7 +133,7 @@ function separateSkillRoots(
  */
 async function resolvedSkillRoots(
   cwd: string,
-  { home, codexHome }: { home?: string; codexHome?: string },
+  { home, codexHome }: { home?: string; codexHome?: string | null },
 ): Promise<{
   projectRoots: string[];
   userRoots: string[];
@@ -538,7 +546,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
     cwd?: string,
     _piSkills?: readonly PiInventorySkill[],
     isProjectTrusted?: () => boolean,
-    { home, codexHome }: { home?: string; codexHome?: string } = {},
+    { home, codexHome }: { home?: string; codexHome?: string | null } = {},
   ): Promise<readonly Skill[]> {
     const effectiveCwd = cwd ?? this.cwd;
     const trusted = isProjectTrusted

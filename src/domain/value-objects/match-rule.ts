@@ -135,10 +135,10 @@ export function validateMatchRule(value: unknown): asserts value is MatchRule {
  * DisableModelInvocation — discriminated result of parsing the
  * `disable-model-invocation` frontmatter key in a SKILL.md file.
  *
- * The distinction matters for fail-safe behavior: any invalid or ambiguous
- * input (including read errors) must NOT silently enable automatic
- * invocation. Consumers must treat anything except `enabled` as "not
- * automatically invoked".
+ * The distinction matters for fail-safe behavior: `enabled` and `invalid`
+ * both block automatic invocation (fail-closed: an invalid, ambiguous or
+ * unreadable value must never silently enable it); `disabled` and `absent`
+ * do not block it, so the configured/default policy applies instead.
  */
 export type DisableModelInvocation =
   | { readonly kind: "enabled" } // explicit `true`

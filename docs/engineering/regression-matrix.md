@@ -12,11 +12,11 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 | **P1.6**      | Lock / ConfigRepository     | Filesystem real                  | Updates concurrentes sin pérdida                             | `tests/integration/adapters/filesystem-config-repository.test.ts` (Case A-F)                                                                 | ✅ Resuelto    |
 | **P1.6**      | Operaciones del puerto      | Lifecycle y casos de uso         | Ninguna escritura obsoleta por read+write                    | `tests/unit/application/lifecycle-handler.test.ts`                                                                                           | ✅ Resuelto    |
 | **P2.3**      | ManageSkillPolicy           | ConfigRepository + ResolveSkills | Default global no se materializa como override               | `tests/unit/application/manage-skill-policy.test.ts` (P2.3)                                                                                  | ✅ Resuelto    |
-| **R1**        | Adaptadores                 | Lifecycle intercalado            | Inventarios separados por sesión                             | `tests/unit/application/lifecycle-handler.test.ts` (S01)                                                                                     | ✅ Resuelto    |
-| **R3**        | Trust / contexto            | Lifecycle intercalado            | No contaminación de project trust                            | `tests/unit/application/lifecycle-handler.test.ts` (S02)                                                                                     | ✅ Resuelto    |
-| **R4**        | Preferences                 | Flujo runtime                    | Efecto observable (showLoadNotifications)                    | `tests/unit/application/lifecycle-handler.test.ts` (R4)                                                                                      | ✅ Resuelto    |
+| **R1**        | Adaptadores                 | Lifecycle intercalado            | Inventarios separados por sesión                             | `tests/integration/adapters/session-isolation.test.ts` (S01–S10, contenedor `Container` compartido)                                         | ✅ Resuelto    |
+| **R3**        | Trust / contexto            | Lifecycle intercalado            | No contaminación de project trust                            | `tests/integration/adapters/session-isolation.test.ts` (S01–S10, contenedor `Container` compartido)                                         | ✅ Resuelto    |
+| **R4**        | Preferences                 | Flujo runtime                    | Efecto observable (showLoadNotifications vía `notify()`)     | `tests/unit/application/lifecycle-handler.test.ts` (R4-01 a R4-04)                                                                          | ✅ Resuelto    |
 | **P2.1**      | Prompt adapter              | LoadSkills                       | `effectivePolicy` exacta en prompt                           | `tests/integration/adapters/system-prompt-adapter.test.ts`                                                                                   | ✅ Resuelto    |
-| **P2.6**      | Directorios de skills       | Registry real                    | Descubrimiento de cada root soportado                        | `tests/integration/adapters/gentle-shell-registry.test.ts` (P2.6-01 a P26-12)                                                                | ✅ Resuelto    |
+| **P2.6**      | Directorios de skills       | Registry real                    | Descubrimiento de cada root soportado                        | `tests/integration/adapters/gentle-shell-registry.test.ts` (P26-01 a P26-35, IDs únicos; 23 filas table-driven P26-13 a P26-35)               | ✅ Resuelto    |
 | **C1**        | Type guard de inventario    | Container + SkillCatalogPort     | Validación runtime de inventario externo de Pi               | `tests/unit/application/skill-catalog-port.test.ts` (C1-01 to C1-25) + `tests/integration/adapters/session-isolation.test.ts` (C1-23, C1-24) | ✅ Resuelto    |
 | **Contracts** | Validadores                 | Fronteras externas               | Input inválido rechazado                                     | `tests/unit/domain/match-rule.test.ts`, contract tests                                                                                       | ✅ Documentado |
 
@@ -74,8 +74,8 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 | DMI-03  | `absent`                     | `false`                         |
 | DMI-04  | `invalid`                    | `true` (bloquea)                |
 | DMI-05  | `invalid` (dup f/t)          | `true` (bloquea)                |
-| DMI-06  | `invalid` + default `always` | `true` (suprime auto)           |
-| DMI-07  | `invalid` + default `match`  | `true` (no habilita silenciosa) |
+| DMI-06  | `invalid` (duplicado múltiple) + defaultPolicy `always` | `disabled` (cadena real: `readDisableModelInvocation` → `GentleShellRegistryAdapter` → catálogo compuesto → `ResolveSkills` → `PolicyResolver` suprime la auto-invocation) |
+| DMI-07  | `invalid` (duplicado) + defaultPolicy `match`           | `disabled` (misma cadena real; `PolicyResolver` resuelve `disabled`, no el default)                                                                                |
 
 ### P1.6 — Persistencia atómica
 
@@ -119,10 +119,10 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 
 | Test ID | Caso                                              | Resultado esperado                                   |
 | ------- | ------------------------------------------------- | ---------------------------------------------------- |
-| R4-01   | `showLoadNotifications: true`                     | `logger.info` se llama con notificación de carga     |
-| R4-02   | `showLoadNotifications: false`                    | `logger.info` NO se llama para notificación de carga |
-| R4-03   | No skills cargados, `showLoadNotifications: true` | No se emite notificación                             |
-| R4-04   | `notify()` lanza excepción                        | Las skills siguen cargándose e inyectándose          |
+| R4-01   | `showLoadNotifications: true`                     | `InteractionPort.notify()` se llama con notificación de carga tras cargar skills     |
+| R4-02   | `showLoadNotifications: false`                    | `InteractionPort.notify()` NO se llama para notificación de carga                    |
+| R4-03   | No skills cargados, `showLoadNotifications: true` | No se emite notificación                                                             |
+| R4-04   | `notify()` rechaza excepción                      | Las skills siguen cargándose e inyectándose; la carga no falla                       |
 
 ### P2.1 — Propagación de effectivePolicy
 
@@ -135,21 +135,45 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 
 ### P2.6 — Directorios de skills
 
+Cobertura de todas las raíces: 35 tests con IDs únicos (P26-01 a P26-35, sin duplicados), de los cuales 23 son filas table-driven (P26-13 a P26-35) que recorro cada root soportada de `userSkillDirs({ home, codexHome })`. Los temporales se crean en `os.tmpdir()` y se limpian en `finally` incluso si falla; ningún test lee ni escribe el HOME real.
+
 | Test ID | Caso                        | Resultado esperado                                                                                                 |
 | ------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| P2.6-01 | `userSkillDirs({})`         | Incluye `.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills`; sin duplicados |
-| P2.6-02 | `codexHome` inyectado       | Se añade `codexHome/skills` a `userSkillDirs()`                                                                    |
-| P2.6-03 | Skills en project roots     | Descubrimiento incluido                                                                                            |
-| P2.6-04 | Skills en user roots reales | Descubrimiento verificado con filesystem real en temp home (sin tocar HOME real)                                   |
-| P26-05  | antigravity-cli skills root | Descubierto correctamente                                                                                          |
+| P26-01  | `userSkillDirs({})`         | Todas las raíces de usuario esperadas (23), sin duplicados, resueltas sobre temp home                              |
+| P26-02  | `codexHome` inyectado       | Se añade `codexHome/skills` a `userSkillDirs()`                                                                    |
+| P26-03  | `codexHome: null`           | Desactiva explícitamente la raíz `.codex/skills` (ninguna raíz codex en el resultado)                              |
+| P26-04  | Skills en roots del proyecto | Descubrimiento incluido desde el registry del proyecto                                                             |
+| P26-05  | `antigravity-cli` skills root | `.gemini/antigravity-cli/skills` descubierto correctamente                                                       |
 | P26-06  | `.codex/skills` fallback    | Usado cuando `CODEX_HOME` no está definido                                                                         |
-| P26-07  | `CODEX_HOME/skills`         | Usado cuando `CODEX_HOME` está definido; no se añade `.codex/skills`                                               |
-| P26-08  | Directorio inexistente      | No falla                                                                                                           |
-| P26-09  | Directorio vacío            | No produce skills                                                                                                  |
-| P26-10  | Skill duplicada entre roots | Se deduplica                                                                                                       |
-| P26-10  | Symlink exterior            | No permite escapar del allowlist                                                                                   |
-| P26-11  | Scope correcto              | Las rutas se clasifican con el scope correcto                                                                      |
-| P26-12  | Temporales limpiados        | `finally` elimina todos los temporales incluso si falla                                                            |
+| P26-07  | `CODEX_HOME/skills`         | Usado cuando `codexHome` se define; no se añade `.codex/skills` de home                                            |
+| P26-08  | Directorio de usuario inexistente | El descubrimiento no falla                                                                                        |
+| P26-09  | Raíz de usuario vacía       | Devuelve lista de skills vacía                                                                                     |
+| P26-10  | Skill duplicada entre roots | Se deduplica (una sola entrada por identidad/ruta canónica)                                                        |
+| P26-11  | Target de symlink fuera de allowlist | Se rechaza; no permite escapar de las raíces permitidas                                                          |
+| P26-12  | Múltiples raíces con distinto scope | Las rutas se clasifican con el scope correcto                                                                    |
+| P26-13  | `.agents/skills`            | Descubierto (table-driven)                                                                                         |
+| P26-14  | `.config/opencode/skills`   | Descubierto (table-driven)                                                                                         |
+| P26-15  | `.claude/skills`            | Descubierto (table-driven)                                                                                         |
+| P26-16  | `.pi/agent/skills`          | Descubierto (table-driven)                                                                                         |
+| P26-17  | `.config/agents/skills`     | Descubierto (table-driven)                                                                                         |
+| P26-18  | `.kimi-code/skills`         | Descubierto (table-driven)                                                                                         |
+| P26-19  | `.kimi/skills`              | Descubierto (table-driven)                                                                                         |
+| P26-20  | `.config/kilo/skills`       | Descubierto (table-driven)                                                                                         |
+| P26-21  | `.gemini/skills`            | Descubierto (table-driven)                                                                                         |
+| P26-22  | `.gemini/config/skills`     | Descubierto (table-driven)                                                                                         |
+| P26-23  | `.gemini/antigravity/skills`| Descubierto (table-driven)                                                                                         |
+| P26-24  | `.gemini/antigravity-desktop/skills` | Descubierto (table-driven)                                                                                   |
+| P26-25  | `.gemini/antigravity-cli/skills` | Descubierto (table-driven)                                                                                   |
+| P26-26  | `.cursor/skills`            | Descubierto (table-driven)                                                                                         |
+| P26-27  | `.copilot/skills`           | Descubierto (table-driven)                                                                                         |
+| P26-28  | `.codeium/windsurf/skills`  | Descubierto (table-driven)                                                                                         |
+| P26-29  | `.qwen/skills`              | Descubierto (table-driven)                                                                                         |
+| P26-30  | `.kiro/skills`              | Descubierto (table-driven)                                                                                         |
+| P26-31  | `.openclaw/skills`          | Descubierto (table-driven)                                                                                         |
+| P26-32  | `.hermes/skills`            | Descubierto (table-driven)                                                                                         |
+| P26-33  | `.trae/skills`              | Descubierto (table-driven)                                                                                         |
+| P26-34  | `.codex/skills` (fallback)  | Descubierto cuando `CODEX_HOME` no está definido                                                                   |
+| P26-35  | `CODEX_HOME/skills` (override) | Descubierto cuando `codexHome` se define                                                                         |
 
 ### C1 — Type guard de inventario externo de Pi
 
@@ -166,7 +190,7 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 - Todas las pruebas son deterministas (no usan `setTimeout`, `sleep` ni esperas arbitrarias).
 - Las pruebas de concurrencia usan barreras explícitas (`deferred()`).
 - Las pruebas ejercitan el código real de producción (no mocks que repliquen la implementación).
-- Coverage de líneas, funciones y ramas cumple los thresholds de CI (80% líneas, 75% funciones por archivo).
+- Coverage de líneas y funciones cumple los thresholds de CI (80% líneas, 75% funciones, **globales** — no por archivo — configurados en `bunfig.toml` `[coverageThreshold]`; `lines = 80`, `functions = 75`).
 
 ## 4. Carencias de cobertura restantes
 

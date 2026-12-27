@@ -75,6 +75,15 @@ declare module "@earendil-works/pi-coding-agent" {
     readonly extensionPath: string;
   }
 
+  /** Provenance metadata attached to a Pi skill inventory record. */
+  export interface SkillSourceInfo {
+    readonly path?: string;
+    readonly source?: string;
+    readonly scope?: "user" | "project" | "temporary";
+    readonly origin?: "package" | "top-level";
+    readonly baseDir?: string;
+  }
+
   /** Dialog options shared by select/confirm/input. */
   interface ExtensionUIDialogOptions {
     readonly signal?: AbortSignal;
@@ -380,18 +389,13 @@ declare module "@earendil-works/pi-coding-agent" {
   /* System prompt                                                         */
   /* ===================================================================== */
 
-  /** Source information attached to registered extension items. */
-  interface SourceInfo {
-    readonly extensionPath: string;
-  }
-
   /** Pi Skill — part of the real system prompt options contract. */
-  interface PiSkill {
+  export interface PiSkill {
     readonly name: string;
     readonly description: string;
     readonly filePath: string;
     readonly baseDir: string;
-    readonly sourceInfo: SourceInfo;
+    readonly sourceInfo: SkillSourceInfo;
     readonly disableModelInvocation: boolean;
   }
 

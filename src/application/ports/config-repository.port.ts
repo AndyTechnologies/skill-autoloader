@@ -38,16 +38,6 @@ export interface AutoLoaderConfig {
  */
 export interface ConfigRepositoryPort {
   read(): Promise<AutoLoaderConfig>;
-  /**
-   * Persist a complete configuration document.
-   *
-   * `expectedRaw` is mandatory: it must be the current file contents obtained
-   * immediately before this call. If the file has changed since then, the
-   * write is rejected with `ConcurrentConfigurationError`. This prevents
-   * silent stale-snapshot overwrites. Pass `null` when the file does not
-   * exist yet (first write).
-   */
-  write(config: AutoLoaderConfig, expectedRaw: string | null): Promise<void>;
   reset(): Promise<void>;
   /**
    * Atomically read-modify-write the configuration within a per-path lock.

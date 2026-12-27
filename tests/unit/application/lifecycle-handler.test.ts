@@ -18,6 +18,10 @@ import type { PromptInjectorPort } from "../../../src/application/ports/prompt-i
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
 import type { AutoLoaderConfig } from "../../../src/application/ports/config-repository.port.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/filesystem/skill-content.adapter.ts";
+import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
+import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
+import type { ActivationPolicy } from "../../../src/domain/value-objects/activation-policy.ts"
 
 const logger: LoggerPort = {
   debug: () => {},
@@ -30,12 +34,6 @@ class MockConfigRepository implements ConfigRepositoryPort {
   constructor(readonly config: AutoLoaderConfig) {}
   async read(): Promise<AutoLoaderConfig> {
     return this.config;
-  }
-  async write(
-    _config: AutoLoaderConfig,
-    _expectedRaw: string | null,
-  ): Promise<void> {
-    return;
   }
   async update<T>(
     _mutator: (config: AutoLoaderConfig) => Promise<T> | T,
@@ -636,37 +634,73 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
     expect(interaction.injected.length).toBe(0);
   });
 
-  it("notify() lanza excepción: las skills siguen cargándose e inyectándose", async () => {
+  it("notify() rechaza: las skills siguen cargándose e inyectándose con contenido real", async () => {
     const logger = new CapturingLogger();
-    const catalog = new MockCatalog();
-    const content = new MockContent();
-    const injected: unknown[] = [];
+
+    // Real skill backed by a real SKILL.md on the filesystem
+    const skillDir = "/home/andy/Proyectos/skill-autoloader/.worktrees/skill-autoloader-remediation/tests/fixtures/skills/rust-development";
+    const realSkill: Skill = {
+      identity: { name: "rust-development", scope: "user", source: "pi" },
+      name: "rust-development",
+      description: undefined,
+      origin: "pi",
+      baseDir: skillDir,
+      skillMdPath: `${skillDir}/SKILL.md`,
+      policy: "always",
+      matchRule: undefined,
+    };
+
+    class RealCatalog implements SkillCatalogPort {
+      async discover(): Promise<readonly Skill[]> {
+        return [realSkill];
+      }
+    }
+
+    const contentReader = new FilesystemSkillContentReader();
+
+    // Expected content from the real SKILL.md (frontmatter stripped)
+    const expectedContent = await contentReader.readSkill(realSkill);
+
+    const injected: LoadedSkill[] = [];
     const injector: PromptInjectorPort = {
-      inject: async (_sections: any, skills: any) => {
+      inject: async (
+        _sections: Record<string, string>,
+        skills: readonly LoadedSkill[],
+      ): Promise<void> => {
         injected.push(...skills);
       },
-      clear: async (_sections: any) => {},
+      clear: async (_sections: Record<string, string>): Promise<void> => {
+        return;
+      },
     };
-    const interaction = new MockInteractionPort();
-    interaction.notify = async () => {
-      throw new Error("notify failed");
+
+    let notifyRejected = false;
+    const interaction: InteractionPort = {
+      select: async () => null,
+      confirm: async () => false,
+      input: async () => null,
+      editor: async () => null,
+      notify: async () => {
+        notifyRejected = true;
+        throw new Error("notify failed");
+      },
     };
 
     const useCase = new LoadSkills(
-      catalog,
-      content,
+      new RealCatalog(),
+      contentReader,
       injector,
       logger,
       () =>
         Promise.resolve({
           showLoadNotifications: true,
         }),
-      interaction,
     );
 
+    // LoadSkills.execute() termina correctamente aunque notify() rechace
     const loaded = await useCase.execute(
       {},
-      [skill],
+      [realSkill],
       (s) => ({
         reason: "test",
         effectivePolicy: "always",
@@ -674,7 +708,21 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
       interaction,
     );
 
-    // Las skills siguen cargándose aunque notify falle
+    // notify() rechazó con un error asíncrono real
+    expect(notifyRejected).toBe(true);
+
+    // Las skills siguen cargándose (longitud 1, nombre correcto)
     expect(loaded).toHaveLength(1);
+    expect(loaded[0].skill.name).toBe("rust-development");
+
+    // El PromptInjectorPort recibió una única skill
+    expect(injected).toHaveLength(1);
+
+    // La skill inyectada tiene el contenido esperado (SKILL.md real)
+    expect(injected[0].content.content).toBe(expectedContent.content);
+
+    // No se informó que la carga ha fallado (no hay readError)
+    expect(loaded[0].content.readError).toBeUndefined();
+    expect(injected[0].content.readError).toBeUndefined();
   });
 });

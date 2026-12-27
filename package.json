@@ -50,6 +50,7 @@
     "test:parallel": "bun test --parallel=4",
     "typecheck": "bun check --no-script",
     "typecheck:tsc": "tsc --noEmit -p tsconfig.json",
+    "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json",
     "lint": "bun lint --no-script",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
