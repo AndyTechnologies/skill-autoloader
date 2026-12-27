@@ -4,20 +4,21 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 
 ## 1. Matriz de trazabilidad
 
-| ID            | Unidad                   | Integración                      | Escenario crítico                              | Pruebas                                                                        | Estado         |
-| ------------- | ------------------------ | -------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------ | -------------- |
-| **P1.5**      | Parser frontmatter       | Registry + ResolveSkills         | Valor inválido nunca habilita auto-invocación  | `tests/integration/adapters/gentle-shell-registry.test.ts` (F01-F28)           | ✅ Resuelto    |
-| **P1.2**      | PathOps / MatchEvaluator | Lifecycle con paths reales       | Drive/UNC externo y glob `**`                  | `tests/unit/application/match-evaluator.test.ts` (P12-03 a P12-19)             | ✅ Resuelto    |
-| **P1.6**      | Lock / ConfigRepository  | Filesystem real                  | Updates concurrentes sin pérdida               | `tests/integration/adapters/filesystem-config-repository.test.ts` (Case A-F)   | ✅ Resuelto    |
-| **P1.6**      | Operaciones del puerto   | Lifecycle y casos de uso         | Ninguna escritura obsoleta por read+write      | `tests/unit/application/lifecycle-handler.test.ts`                             | ✅ Resuelto    |
-| **P2.3**      | ManageSkillPolicy        | ConfigRepository + ResolveSkills | Default global no se materializa como override | `tests/unit/application/manage-skill-policy.test.ts` (P2.3)                    | ✅ Resuelto    |
-| **R1**        | Adaptadores              | Lifecycle intercalado            | Inventarios separados por sesión               | `tests/unit/application/lifecycle-handler.test.ts` (S01)                       | ✅ Resuelto    |
-| **R3**        | Trust / contexto         | Lifecycle intercalado            | No contaminación de project trust              | `tests/unit/application/lifecycle-handler.test.ts` (S02)                       | ✅ Resuelto    |
-| **R4**        | Preferences              | Flujo runtime                    | Efecto observable (showLoadNotifications)      | `tests/unit/application/lifecycle-handler.test.ts` (R4)                        | ✅ Resuelto    |
-| **P2.1**      | Prompt adapter           | LoadSkills                       | `effectivePolicy` exacta en prompt             | `tests/integration/adapters/system-prompt-adapter.test.ts`                     | ✅ Resuelto    |
-| **P2.6**      | Directorios de skills    | Registry real                    | Descubrimiento de cada root soportado          | `tests/integration/adapters/gentle-shell-registry.test.ts` (P2.6-01 a P2.6-04) | ✅ Resuelto    |
-| **C1**        | Type guard de inventario | Container + SkillCatalogPort     | Validación runtime de inventario externo de Pi | `tests/unit/application/skill-catalog-port.test.ts` (C1)                       | ✅ Resuelto    |
-| **Contracts** | Validadores              | Fronteras externas               | Input inválido rechazado                       | `tests/unit/domain/match-rule.test.ts`, contract tests                         | ✅ Documentado |
+| ID            | Unidad                      | Integración                      | Escenario crítico                                            | Pruebas                                                                                                                                      | Estado         |
+| ------------- | --------------------------- | -------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| **P1.5**      | Parser frontmatter          | Registry + ResolveSkills         | Valor inválido nunca habilita auto-invocación                | `tests/integration/adapters/gentle-shell-registry.test.ts` (F01-F28) + `tests/unit/domain/match-rule.test.ts` (DMI-01 to DMI-07)             | ✅ Resuelto    |
+| **P1.5-DMI**  | `shouldBlockAutoInvocation` | PolicyResolver + LoadSkills      | `invalid` y `enabled` bloquean auto-invocación (fail-closed) | `tests/unit/domain/match-rule.test.ts` (DMI-01 to DMI-07)                                                                                    | ✅ Resuelto    |
+| **P1.2**      | PathOps / MatchEvaluator    | Lifecycle con paths reales       | Drive/UNC externo y glob `**`                                | `tests/unit/application/match-evaluator.test.ts` (P12-03 a P12-19)                                                                           | ✅ Resuelto    |
+| **P1.6**      | Lock / ConfigRepository     | Filesystem real                  | Updates concurrentes sin pérdida                             | `tests/integration/adapters/filesystem-config-repository.test.ts` (Case A-F)                                                                 | ✅ Resuelto    |
+| **P1.6**      | Operaciones del puerto      | Lifecycle y casos de uso         | Ninguna escritura obsoleta por read+write                    | `tests/unit/application/lifecycle-handler.test.ts`                                                                                           | ✅ Resuelto    |
+| **P2.3**      | ManageSkillPolicy           | ConfigRepository + ResolveSkills | Default global no se materializa como override               | `tests/unit/application/manage-skill-policy.test.ts` (P2.3)                                                                                  | ✅ Resuelto    |
+| **R1**        | Adaptadores                 | Lifecycle intercalado            | Inventarios separados por sesión                             | `tests/unit/application/lifecycle-handler.test.ts` (S01)                                                                                     | ✅ Resuelto    |
+| **R3**        | Trust / contexto            | Lifecycle intercalado            | No contaminación de project trust                            | `tests/unit/application/lifecycle-handler.test.ts` (S02)                                                                                     | ✅ Resuelto    |
+| **R4**        | Preferences                 | Flujo runtime                    | Efecto observable (showLoadNotifications)                    | `tests/unit/application/lifecycle-handler.test.ts` (R4)                                                                                      | ✅ Resuelto    |
+| **P2.1**      | Prompt adapter              | LoadSkills                       | `effectivePolicy` exacta en prompt                           | `tests/integration/adapters/system-prompt-adapter.test.ts`                                                                                   | ✅ Resuelto    |
+| **P2.6**      | Directorios de skills       | Registry real                    | Descubrimiento de cada root soportado                        | `tests/integration/adapters/gentle-shell-registry.test.ts` (P2.6-01 a P26-12)                                                                | ✅ Resuelto    |
+| **C1**        | Type guard de inventario    | Container + SkillCatalogPort     | Validación runtime de inventario externo de Pi               | `tests/unit/application/skill-catalog-port.test.ts` (C1-01 to C1-25) + `tests/integration/adapters/session-isolation.test.ts` (C1-23, C1-24) | ✅ Resuelto    |
+| **Contracts** | Validadores                 | Fronteras externas               | Input inválido rechazado                                     | `tests/unit/domain/match-rule.test.ts`, contract tests                                                                                       | ✅ Documentado |
 
 ## 2. Cobertura por defecto
 
@@ -64,6 +65,18 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 | P12-18  | `C:\workspace`     | `/workspace/src/a.ts`          | `**`     | false (POSIX vs Windows)           |
 | P12-19  | `/workspace`       | `C:\workspace\src\a.ts`        | `**`     | false (Windows vs POSIX)           |
 
+### P1.5-DMI — shouldBlockAutoInvocation (fail-closed)
+
+| Test ID | Entrada (`dmi.kind`)         | Resultado esperado              |
+| ------- | ---------------------------- | ------------------------------- |
+| DMI-01  | `enabled`                    | `true` (bloquea)                |
+| DMI-02  | `disabled`                   | `false`                         |
+| DMI-03  | `absent`                     | `false`                         |
+| DMI-04  | `invalid`                    | `true` (bloquea)                |
+| DMI-05  | `invalid` (dup f/t)          | `true` (bloquea)                |
+| DMI-06  | `invalid` + default `always` | `true` (suprime auto)           |
+| DMI-07  | `invalid` + default `match`  | `true` (no habilita silenciosa) |
+
 ### P1.6 — Persistencia atómica
 
 | Test ID | Escenario                                        | Resultado esperado           |
@@ -109,6 +122,7 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 | R4-01   | `showLoadNotifications: true`                     | `logger.info` se llama con notificación de carga     |
 | R4-02   | `showLoadNotifications: false`                    | `logger.info` NO se llama para notificación de carga |
 | R4-03   | No skills cargados, `showLoadNotifications: true` | No se emite notificación                             |
+| R4-04   | `notify()` lanza excepción                        | Las skills siguen cargándose e inyectándose          |
 
 ### P2.1 — Propagación de effectivePolicy
 
@@ -123,19 +137,28 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 
 | Test ID | Caso                        | Resultado esperado                                                                                                 |
 | ------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| P2.6-01 | `userSkillDirs()`           | Incluye `.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills`; sin duplicados |
-| R2-02   | `CODEX_HOME` env var        | Se añade a `userSkillDirs()`                                                                                       |
+| P2.6-01 | `userSkillDirs({})`         | Incluye `.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills`; sin duplicados |
+| P2.6-02 | `codexHome` inyectado       | Se añade `codexHome/skills` a `userSkillDirs()`                                                                    |
 | P2.6-03 | Skills en project roots     | Descubrimiento incluido                                                                                            |
-| P2.6-04 | Skills en user roots reales | Descubrimiento verificado con filesystem real en `.gemini/skills` y `.claude/skills`                               |
+| P2.6-04 | Skills en user roots reales | Descubrimiento verificado con filesystem real en temp home (sin tocar HOME real)                                   |
+| P26-05  | antigravity-cli skills root | Descubierto correctamente                                                                                          |
+| P26-06  | `.codex/skills` fallback    | Usado cuando `CODEX_HOME` no está definido                                                                         |
+| P26-07  | `CODEX_HOME/skills`         | Usado cuando `CODEX_HOME` está definido; no se añade `.codex/skills`                                               |
+| P26-08  | Directorio inexistente      | No falla                                                                                                           |
+| P26-09  | Directorio vacío            | No produce skills                                                                                                  |
+| P26-10  | Skill duplicada entre roots | Se deduplica                                                                                                       |
+| P26-10  | Symlink exterior            | No permite escapar del allowlist                                                                                   |
+| P26-11  | Scope correcto              | Las rutas se clasifican con el scope correcto                                                                      |
+| P26-12  | Temporales limpiados        | `finally` elimina todos los temporales incluso si falla                                                            |
 
 ### C1 — Type guard de inventario externo de Pi
 
-| Test ID | Caso                              | Resultado esperado                                |
-| ------- | --------------------------------- | ------------------------------------------------- |
-| C1-01   | Skill válido de Pi inventory      | `isPiInventorySkill()` returns `true`             |
-| C1-02   | Skill con campo faltante (`name`) | `isPiInventorySkill()` returns `false`            |
-| C1-03   | Skill con `identity` inválido     | `isPiInventorySkill()` returns `false`            |
-| C1-04   | Array mixto (válidos e inválidos) | `filter(isPiInventorySkill)` retorna solo válidos |
+| Test ID | Caso                                 | Resultado esperado                                |
+| ------- | ------------------------------------ | ------------------------------------------------- |
+| C1-01   | Skill válido de Pi inventory         | `isPiInventorySkill()` returns `true`             |
+| C1-02   | Skill con campo faltante (`name`)    | `isPiInventorySkill()` returns `false`            |
+| C1-03   | Skill con `scope` nulo o desconocido | `isPiInventorySkill()` returns `false`            |
+| C1-04   | Array mixto (válidos e inválidos)    | `filter(isPiInventorySkill)` retorna solo válidos |
 
 ## 3. Criterios de aceptación globales
 

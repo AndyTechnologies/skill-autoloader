@@ -79,7 +79,7 @@ export class PiUiAdapter implements InteractionPort {
   notify(options: {
     readonly message: string;
     readonly kind?: "info" | "warn" | "error";
-  }): void {
+  }): Promise<void> {
     try {
       const type =
         options.kind === "warn" ? "warning" : (options.kind ?? "info");
@@ -87,5 +87,6 @@ export class PiUiAdapter implements InteractionPort {
     } catch {
       // Notifications are best-effort: never throw.
     }
+    return Promise.resolve();
   }
 }

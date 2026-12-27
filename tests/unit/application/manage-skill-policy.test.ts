@@ -45,7 +45,7 @@ function makeConfigRepository(
     },
     async write(
       _config: AutoLoaderConfig,
-      _expectedRaw: string,
+      _expectedRaw: string | null,
     ): Promise<void> {
       storedConfig = {
         schemaVersion: _config.schemaVersion ?? 1,
@@ -286,7 +286,7 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     }
     async write(
       _config: AutoLoaderConfig,
-      _expectedRaw: string,
+      _expectedRaw: string | null,
     ): Promise<void> {
       this.stored = {
         ..._config,

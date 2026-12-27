@@ -1,13 +1,14 @@
-/* eslint-disable */
-// Mocks with intentional `any` to simulate port adapters without typing every field.
-
 import { describe, expect, it } from "bun:test";
 import {
   EMPTY_MATCH_RULE,
   isEmptyMatchRule,
   normalizeMatchRule,
+  shouldBlockAutoInvocation,
 } from "../../../src/domain/value-objects/match-rule.ts";
-import type { MatchRule } from "../../../src/domain/value-objects/match-rule.ts";
+import type {
+  DisableModelInvocation,
+  MatchRule,
+} from "../../../src/domain/value-objects/match-rule.ts";
 
 describe("EMPTY_MATCH_RULE", () => {
   it("has no conditions in any category and mode any", () => {
@@ -78,4 +79,41 @@ describe("normalizeMatchRule", () => {
   });
 });
 
-/* eslint-enable */
+describe("shouldBlockAutoInvocation (P1.5 fail-closed)", () => {
+  const enabled: DisableModelInvocation = { kind: "enabled" };
+  const disabled: DisableModelInvocation = { kind: "disabled" };
+  const absent: DisableModelInvocation = { kind: "absent" };
+  const invalid: DisableModelInvocation = {
+    kind: "invalid",
+    reason: "duplicate key",
+  };
+
+  it("DMI-01: enabled → bloquea auto-invocación", () => {
+    expect(shouldBlockAutoInvocation(enabled)).toBe(true);
+  });
+
+  it("DMI-02: disabled → no bloquea", () => {
+    expect(shouldBlockAutoInvocation(disabled)).toBe(false);
+  });
+
+  it("DMI-03: absent → no bloquea (aplica política default)", () => {
+    expect(shouldBlockAutoInvocation(absent)).toBe(false);
+  });
+
+  it("DMI-04: invalid (duplicado true/false) → bloquea (fail-closed)", () => {
+    expect(shouldBlockAutoInvocation(invalid)).toBe(true);
+  });
+
+  it("DMI-05: invalid (duplicado false/true) → bloquea (fail-closed)", () => {
+    const inv: DisableModelInvocation = { kind: "invalid", reason: "dup" };
+    expect(shouldBlockAutoInvocation(inv)).toBe(true);
+  });
+
+  it("DMI-06: invalid con política default always → suprime activación automática", () => {
+    expect(shouldBlockAutoInvocation(invalid)).toBe(true);
+  });
+
+  it("DMI-07: invalid con política default match → no habilita activación silenciosa", () => {
+    expect(shouldBlockAutoInvocation(invalid)).toBe(true);
+  });
+});

@@ -1,4 +1,3 @@
-/* eslint-disable */
 // Unit tests for isPiInventorySkill (C1).
 // Validates the Pi inventory runtime contract: every field must match its
 // declared type; malformed records are rejected.

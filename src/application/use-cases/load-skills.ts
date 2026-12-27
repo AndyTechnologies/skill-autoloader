@@ -74,7 +74,7 @@ export class LoadSkills {
     const prefs = await this.getPreferences();
     if (prefs.showLoadNotifications && loaded.length > 0 && interaction) {
       try {
-        interaction.notify({
+        await interaction.notify({
           message: `skill-autoloader: ${loaded.length} skill(s) loaded`,
           kind: "info",
         });

@@ -48,7 +48,13 @@ interface RegistryEntry {
  * User skill roots (S5f). Treated as an allowlist: only skills beneath these
  * directories (plus the project roots) may be loaded from the registry.
  */
-export function userSkillDirs(home?: string): string[] {
+export function userSkillDirs({
+  home,
+  codexHome,
+}: {
+  home?: string;
+  codexHome?: string;
+}): string[] {
   const resolvedHome = home ?? homedir();
   const dirs: string[] = [
     joinUserRoot(resolvedHome, ".agents", "skills"),
@@ -73,9 +79,9 @@ export function userSkillDirs(home?: string): string[] {
     joinUserRoot(resolvedHome, ".hermes", "skills"),
     joinUserRoot(resolvedHome, ".trae", "skills"),
   ];
-  const codexHome = process.env.CODEX_HOME;
-  if (codexHome) {
-    dirs.push(resolve(codexHome, "skills"));
+  const effectiveCodexHome = codexHome ?? process.env.CODEX_HOME;
+  if (effectiveCodexHome) {
+    dirs.push(resolve(effectiveCodexHome, "skills"));
   } else {
     // Fallback: add .codex/skills under home when CODEX_HOME is not defined
     const fallback = resolve(resolvedHome, ".codex", "skills");
@@ -97,7 +103,7 @@ function joinUserRoot(home: string, ...parts: string[]): string {
  */
 function separateSkillRoots(
   cwd: string,
-  home?: string,
+  { home, codexHome }: { home?: string; codexHome?: string },
 ): {
   projectRoots: string[];
   userRoots: string[];
@@ -105,7 +111,7 @@ function separateSkillRoots(
   const projectRoots: string[] = PROJECT_SKILL_ROOTS.map((root) =>
     resolve(cwd, root),
   );
-  const userRoots: string[] = userSkillDirs(home);
+  const userRoots: string[] = userSkillDirs({ home, codexHome });
   return { projectRoots, userRoots };
 }
 
@@ -119,12 +125,15 @@ function separateSkillRoots(
  */
 async function resolvedSkillRoots(
   cwd: string,
-  home?: string,
+  { home, codexHome }: { home?: string; codexHome?: string },
 ): Promise<{
   projectRoots: string[];
   userRoots: string[];
 }> {
-  const { projectRoots, userRoots } = separateSkillRoots(cwd, home);
+  const { projectRoots, userRoots } = separateSkillRoots(cwd, {
+    home,
+    codexHome,
+  });
   const resolvedProject: string[] = [];
   for (const root of projectRoots) {
     try {
@@ -529,7 +538,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
     cwd?: string,
     _piSkills?: readonly PiInventorySkill[],
     isProjectTrusted?: () => boolean,
-    home?: string,
+    { home, codexHome }: { home?: string; codexHome?: string } = {},
   ): Promise<readonly Skill[]> {
     const effectiveCwd = cwd ?? this.cwd;
     const trusted = isProjectTrusted
@@ -569,10 +578,10 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     // Rule f: skill roots allowlist — resolved once per discover() call so
     // canonical skill paths are compared against canonical roots.
-    const { projectRoots, userRoots } = await resolvedSkillRoots(
-      effectiveCwd,
+    const { projectRoots, userRoots } = await resolvedSkillRoots(effectiveCwd, {
       home,
-    );
+      codexHome,
+    });
 
     for (const entry of entries) {
       // ODD-05: reject unknown/malformed scopes explicitly.

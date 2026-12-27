@@ -147,12 +147,21 @@ export type DisableModelInvocation =
   | { readonly kind: "invalid"; readonly reason: string }; // malformed/invalid/error
 
 /**
- * True only when the skill explicitly declares `disable-model-invocation: true`.
- * Everything else (absent, invalid, unreadable) means automatic invocation is
- * NOT disabled — i.e. the skill follows its configured/automatic policy.
+ * Política de bloqueo de auto-invocación por `disable-model-invocation`.
+ *
+ * Devuelve `true` cuando la auto-invocación debe bloquearse:
+ *   - `enabled`: el skill declara explícitamente `disable-model-invocation: true`.
+ *   - `invalid`: valor malformado, duplicado, entrecomillado o error de lectura —
+ *     fail-closed: nunca se habilita la auto-invocación en silencio.
+ *
+ * Devuelve `false` cuando no hay restricción explícita:
+ *   - `disabled`: el skill declara explícitamente `false`.
+ *   - `absent`: la propiedad no está presente; aplicar la política configurada.
  */
-export function isDisableModelInvocationEnabled(
+export function shouldBlockAutoInvocation(
   dmi: DisableModelInvocation,
-): dmi is { readonly kind: "enabled" } {
-  return dmi.kind === "enabled";
+): dmi is
+  | { readonly kind: "enabled" }
+  | { readonly kind: "invalid"; readonly reason: string } {
+  return dmi.kind === "enabled" || dmi.kind === "invalid";
 }

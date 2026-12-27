@@ -1,4 +1,3 @@
-/* eslint-disable */
 // Mocks with intentional `any` to simulate port adapters without typing every field.
 
 import { describe, expect, it } from "bun:test";
@@ -94,5 +93,3 @@ describe("PolicyResolver", () => {
     expect(resolution.reason).toContain("rust-development:user:pi");
   });
 });
-
-/* eslint-enable */

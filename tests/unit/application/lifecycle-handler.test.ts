@@ -31,7 +31,10 @@ class MockConfigRepository implements ConfigRepositoryPort {
   async read(): Promise<AutoLoaderConfig> {
     return this.config;
   }
-  async write(_config: AutoLoaderConfig, _expectedRaw: string): Promise<void> {
+  async write(
+    _config: AutoLoaderConfig,
+    _expectedRaw: string | null,
+  ): Promise<void> {
     return;
   }
   async update<T>(
@@ -631,5 +634,47 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
 
     expect(loaded).toEqual([]);
     expect(interaction.injected.length).toBe(0);
+  });
+
+  it("notify() lanza excepción: las skills siguen cargándose e inyectándose", async () => {
+    const logger = new CapturingLogger();
+    const catalog = new MockCatalog();
+    const content = new MockContent();
+    const injected: unknown[] = [];
+    const injector: PromptInjectorPort = {
+      inject: async (_sections: any, skills: any) => {
+        injected.push(...skills);
+      },
+      clear: async (_sections: any) => {},
+    };
+    const interaction = new MockInteractionPort();
+    interaction.notify = async () => {
+      throw new Error("notify failed");
+    };
+
+    const useCase = new LoadSkills(
+      catalog,
+      content,
+      injector,
+      logger,
+      () =>
+        Promise.resolve({
+          showLoadNotifications: true,
+        }),
+      interaction,
+    );
+
+    const loaded = await useCase.execute(
+      {},
+      [skill],
+      (s) => ({
+        reason: "test",
+        effectivePolicy: "always",
+      }),
+      interaction,
+    );
+
+    // Las skills siguen cargándose aunque notify falle
+    expect(loaded).toHaveLength(1);
   });
 });

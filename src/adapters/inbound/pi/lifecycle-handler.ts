@@ -168,7 +168,7 @@ export class LifecycleHandler {
   async handleSetup(ctx: ExtensionContext): Promise<void> {
     const interaction = this.uiFor(ctx);
     if (!this.isInteractiveHost(ctx)) {
-      interaction.notify({
+      void interaction.notify({
         message:
           "skill-autoloader: setup is only available in interactive hosts (tui, or rpc with GENTLE_SHELL_INTERACTIVE_HOST=1)",
         kind: "warn",
@@ -320,7 +320,7 @@ export class LifecycleHandler {
     switch (choice) {
       case "view": {
         const skills = await this.discoverSkills.execute(ctx.cwd);
-        interaction.notify({
+        void interaction.notify({
           message: `skill-autoloader: ${skills.length} skill(s) discovered`,
           kind: "info",
         });
@@ -337,7 +337,7 @@ export class LifecycleHandler {
         const filtered = skills.filter((s) =>
           s.name.toLowerCase().includes(term.toLowerCase()),
         );
-        interaction.notify({
+        void interaction.notify({
           message: `skill-autoloader: ${filtered.length} skill(s) match "${term}"`,
           kind: "info",
         });
@@ -349,7 +349,7 @@ export class LifecycleHandler {
         if (!skill) {
           return;
         }
-        interaction.notify({
+        void interaction.notify({
           message: `skill-autoloader: ${skill.name} — ${skill.description ?? ""} [${skill.origin}] ${skill.skillMdPath}`,
           kind: "info",
         });
@@ -367,7 +367,7 @@ export class LifecycleHandler {
         }
         try {
           await this.manageSkillPolicy.execute(skill.identity, policy);
-          interaction.notify({
+          void interaction.notify({
             message: `skill-autoloader: ${skill.name} → ${policy}`,
             kind: "info",
           });
@@ -376,7 +376,7 @@ export class LifecycleHandler {
             "handleManagementChoice: policy update failed; continuing",
             err,
           );
-          interaction.notify({
+          void interaction.notify({
             message:
               "skill-autoloader: failed to update skill policy; configuration error",
             kind: "error",
@@ -413,7 +413,7 @@ export class LifecycleHandler {
               undefined,
               true,
             );
-            interaction.notify({
+            void interaction.notify({
               message: `skill-autoloader: match rule deleted for ${skill.name}`,
               kind: "info",
             });
@@ -424,7 +424,7 @@ export class LifecycleHandler {
         try {
           rule = JSON.parse(edited);
         } catch {
-          interaction.notify({
+          void interaction.notify({
             message:
               "skill-autoloader: invalid match rule JSON — previous config unchanged",
             kind: "error",
@@ -435,7 +435,7 @@ export class LifecycleHandler {
         try {
           validateMatchRule(rule);
         } catch {
-          interaction.notify({
+          void interaction.notify({
             message:
               "skill-autoloader: invalid match rule shape — previous config unchanged",
             kind: "error",
@@ -445,7 +445,7 @@ export class LifecycleHandler {
         // ODD-06: update only the MatchRule, preserving the current policy
         // (which may have changed while the editor was open).
         await this.manageSkillPolicy.updateMatchRule(skill.identity, rule);
-        interaction.notify({
+        void interaction.notify({
           message: `skill-autoloader: match rule updated for ${skill.name}`,
           kind: "info",
         });
@@ -463,7 +463,7 @@ export class LifecycleHandler {
             config: { ...currentCfg, defaultPolicy: policy },
             result: undefined,
           }));
-          interaction.notify({
+          void interaction.notify({
             message: `skill-autoloader: default policy set to ${policy}`,
             kind: "info",
           });
@@ -473,7 +473,7 @@ export class LifecycleHandler {
             "handleManagementChoice: bulk policy update failed; continuing",
             err,
           );
-          interaction.notify({
+          void interaction.notify({
             message:
               "skill-autoloader: failed to update default policy; configuration error",
             kind: "error",
@@ -633,7 +633,7 @@ export class LifecycleHandler {
   ): Promise<Skill | null> {
     const interaction = this.uiFor(ctx);
     if (skills.length === 0) {
-      interaction.notify({
+      void interaction.notify({
         message: "skill-autoloader: no skills available",
         kind: "warn",
       });

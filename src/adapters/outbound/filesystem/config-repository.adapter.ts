@@ -147,7 +147,10 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     return validateConfig(parsed);
   }
 
-  async write(config: AutoLoaderConfig, expectedRaw: string): Promise<void> {
+  async write(
+    config: AutoLoaderConfig,
+    expectedRaw: string | null,
+  ): Promise<void> {
     await withLock(this.configPath(), async () => {
       validateConfig(config);
       const dir = resolve(getAgentDir());

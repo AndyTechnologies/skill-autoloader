@@ -1,4 +1,3 @@
-/* eslint-disable */
 // Mocks with intentional `any` to simulate port adapters without typing every field.
 
 import { describe, expect, it } from "bun:test";
@@ -25,5 +24,3 @@ describe("initialAutoLoaderConfig", () => {
     });
   });
 });
-
-/* eslint-enable */

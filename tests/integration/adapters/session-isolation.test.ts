@@ -1,4 +1,3 @@
-/* eslint-disable */
 // R1/R3 — Session isolation between concurrent invocations sharing ONE Container.
 // Tests that two `before_agent_start` events through the same Container do not
 // contaminate each other's sections, inventory, trust, or cwd.
@@ -11,6 +10,7 @@ import { Container } from "../../../src/bootstrap/container.ts";
 import type {
   ExtensionContext,
   BeforeAgentStartEvent,
+  PiSkill,
 } from "@earendil-works/pi-coding-agent";
 import type { PiInventorySkill } from "../../../src/application/ports/skill-catalog.port.ts";
 
@@ -42,12 +42,7 @@ class FakeExtensionAPI {
     handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>,
   ): void {
     if (event === "before_agent_start") {
-      this.beforeAgentStartHandlers.push(
-        handler as (
-          event: BeforeAgentStartEvent,
-          ctx: ExtensionContext,
-        ) => void | Promise<void>,
-      );
+      this.beforeAgentStartHandlers.push(handler);
     }
   }
 
@@ -89,7 +84,14 @@ async function setupAgentDir(): Promise<string> {
     "utf8",
   );
   // Create skill files under agentDir/skills/<name>/SKILL.md
-  for (const name of ["skill-a", "skill-b", "alpha", "beta"]) {
+  for (const name of [
+    "skill-a",
+    "skill-b",
+    "alpha",
+    "beta",
+    "skill-valid-1",
+    "skill-valid-2",
+  ]) {
     await mkdir(join(dir, "skills", name), { recursive: true });
     await writeFile(join(dir, "skills", name, "SKILL.md"), `# ${name}`, "utf8");
   }
@@ -150,7 +152,10 @@ function makeEvent(
       sections,
       cwd,
       contextFiles: [],
-      skills: skills as never,
+      // El Container re-casta internamente a `readonly unknown[]` (container.ts:194),
+      // así que aquí basta con un cast explícito en la frontera de prueba entre
+      // PiInventorySkill (proyecto) y PiSkill (tipo de Pi). Sin este cast no compila.
+      skills: skills as unknown as PiSkill[],
     },
   };
 }
@@ -298,5 +303,84 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       process.env.PI_CODING_AGENT_DIR = previousAgentDir;
       await rm(agentDir, { recursive: true, force: true }).catch(() => {});
     }
+  });
+
+  describe("C1 — Validación de inventario Pi desde Container real", () => {
+    it("C1-23: inventario mixto — Container procesa solo habilidades válidas, no falla", async () => {
+      const agentDir = await setupAgentDir();
+      const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+      process.env.PI_CODING_AGENT_DIR = agentDir;
+      try {
+        const pi = new FakeExtensionAPI();
+        const container = new Container(pi);
+        container.build();
+
+        const handler = pi.beforeAgentStartHandlers[0];
+        if (!handler) {
+          throw new Error("No before_agent_start handler registered");
+        }
+
+        // Inventario mixto: válido, inválido (null), inválido (nombre vacío), válido
+        const piSkills: readonly PiInventorySkill[] = [
+          buildPiSkill("skill-valid-1", "project", agentDir),
+          null as unknown as PiInventorySkill,
+          {
+            name: "   ",
+            filePath: "/tmp/x/SKILL.md",
+          },
+          buildPiSkill("skill-valid-2", "user", agentDir),
+        ];
+        const sections: Record<string, string> = {};
+        const ctx = makeCtx("/workspace/project", true);
+
+        // No debe lanzar excepción aunque el inventario tenga registros inválidos
+        await handler(makeEvent(sections, piSkills, ctx.cwd), ctx);
+
+        // Solo las habilidades válidas se inyectan
+        expect(sections.skill_autoloader).toBeDefined();
+        expect(sections.skill_autoloader).toContain("skill-valid-1");
+        expect(sections.skill_autoloader).toContain("skill-valid-2");
+      } finally {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+        await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("C1-24: inventario totalmente inválido — Container no falla, no inyecta skills", async () => {
+      const agentDir = await setupAgentDir();
+      const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+      process.env.PI_CODING_AGENT_DIR = agentDir;
+      try {
+        const pi = new FakeExtensionAPI();
+        const container = new Container(pi);
+        container.build();
+
+        const handler = pi.beforeAgentStartHandlers[0];
+        if (!handler) {
+          throw new Error("No before_agent_start handler registered");
+        }
+
+        // Todo el inventario es inválido
+        const piSkills: readonly PiInventorySkill[] = [
+          null as unknown as PiInventorySkill,
+          {
+            name: "",
+            filePath: "/tmp/x/SKILL.md",
+          },
+          { name: "ok", filePath: "" },
+        ];
+        const sections: Record<string, string> = { existing: "keep" };
+        const ctx = makeCtx("/workspace/project", true);
+
+        await handler(makeEvent(sections, piSkills, ctx.cwd), ctx);
+
+        // No se inyecta skill_autoloader; las secciones existentes se preservan
+        expect(sections.skill_autoloader).toBeUndefined();
+        expect(sections.existing).toBe("keep");
+      } finally {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+        await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   });
 });

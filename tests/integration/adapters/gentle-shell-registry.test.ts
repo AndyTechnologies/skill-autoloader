@@ -295,7 +295,7 @@ describe("GentleShellRegistryAdapter", () => {
   describe("userSkillDirs()", () => {
     it("returns every Gentle Shell user root, including CODEX_HOME when set", () => {
       const home = homedir();
-      const dirs = userSkillDirs();
+      const dirs = userSkillDirs({});
       const expected = [
         join(home, ".agents", "skills"),
         join(home, ".config", "opencode", "skills"),
@@ -681,7 +681,7 @@ describe("GentleShellRegistryAdapter", () => {
   describe("P2.6 — skill discovery in all supported roots", () => {
     it("P2.6-01: userSkillDirs() includes all expected roots", () => {
       const home = homedir();
-      const dirs = userSkillDirs();
+      const dirs = userSkillDirs({});
       // Core roots must be present
       expect(dirs).toContain(join(home, ".gemini", "skills"));
       expect(dirs).toContain(join(home, ".gemini", "config", "skills"));
@@ -703,7 +703,7 @@ describe("GentleShellRegistryAdapter", () => {
       process.env.CODEX_HOME = codexHomeDir;
 
       try {
-        const dirs = userSkillDirs();
+        const dirs = userSkillDirs({ codexHome: codexHomeDir });
         expect(dirs).toContain(join(codexHomeDir, "skills"));
       } finally {
         process.env.CODEX_HOME = originalCodexHome;
@@ -780,7 +780,7 @@ describe("GentleShellRegistryAdapter", () => {
           undefined,
           undefined,
           () => true,
-          tempHome,
+          { home: tempHome },
         );
         expect(skills.map((s) => s.name).sort()).toEqual([
           "claude-skill",
@@ -821,7 +821,7 @@ describe("GentleShellRegistryAdapter", () => {
           undefined,
           undefined,
           () => true,
-          tempHome,
+          { home: tempHome },
         );
         expect(skills.map((s) => s.name)).toContain("cli-skill");
 
@@ -835,7 +835,7 @@ describe("GentleShellRegistryAdapter", () => {
       const originalCodexHome = process.env.CODEX_HOME;
       delete process.env.CODEX_HOME;
       try {
-        const dirs = userSkillDirs();
+        const dirs = userSkillDirs({});
         expect(dirs).toContain(join(homedir(), ".codex", "skills"));
       } finally {
         process.env.CODEX_HOME = originalCodexHome;
@@ -847,7 +847,7 @@ describe("GentleShellRegistryAdapter", () => {
       const codexHomeDir = join(tmpdir(), "codex-test-home");
       process.env.CODEX_HOME = codexHomeDir;
       try {
-        const dirs = userSkillDirs();
+        const dirs = userSkillDirs({ codexHome: codexHomeDir });
         expect(dirs).toContain(join(codexHomeDir, "skills"));
         expect(dirs).not.toContain(join(homedir(), ".codex", "skills"));
       } finally {
@@ -872,7 +872,7 @@ describe("GentleShellRegistryAdapter", () => {
           undefined,
           undefined,
           () => true,
-          tempHome,
+          { home: tempHome },
         );
         expect(skills).toEqual([]);
 
@@ -933,7 +933,7 @@ describe("GentleShellRegistryAdapter", () => {
           undefined,
           undefined,
           () => true,
-          tempHome,
+          { home: tempHome },
         );
         const names = skills.map((s) => s.name);
         expect(names.filter((n) => n === "dup-skill")).toHaveLength(1);
@@ -975,7 +975,7 @@ describe("GentleShellRegistryAdapter", () => {
           undefined,
           undefined,
           () => true,
-          tempHome,
+          { home: tempHome },
         );
         expect(skills.map((s) => s.name)).not.toContain("link-skill");
 
@@ -1015,7 +1015,7 @@ describe("GentleShellRegistryAdapter", () => {
           undefined,
           undefined,
           () => true,
-          tempHome,
+          { home: tempHome },
         );
         const names = skills.map((s) => s.name).sort();
         expect(names).toEqual(["proj-skill", "user-skill"]);
