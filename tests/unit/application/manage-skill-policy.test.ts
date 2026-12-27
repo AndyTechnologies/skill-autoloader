@@ -72,11 +72,15 @@ function makeConfigRepository(
         },
       };
     },
-    async update(
-      mutator: (config: AutoLoaderConfig) => unknown,
-    ): Promise<unknown> {
-      const result = await mutator(storedConfig);
-      return { result, config: storedConfig };
+    async update<T>(
+      mutator: (config: AutoLoaderConfig) => {
+        config: AutoLoaderConfig;
+        result: T;
+      },
+    ): Promise<{ config: AutoLoaderConfig; result: T }> {
+      const { config: nextConfig, result } = await mutator(storedConfig);
+      storedConfig = { ...nextConfig };
+      return { config: nextConfig, result };
     },
     async initializeIfMissing(): Promise<{ readonly created: boolean }> {
       return { created: false };
@@ -300,11 +304,15 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
         },
       };
     }
-    async update(
-      mutator: (config: AutoLoaderConfig) => unknown,
-    ): Promise<unknown> {
-      const result = await mutator(this.stored);
-      return { result, config: this.stored };
+    async update<T>(
+      mutator: (config: AutoLoaderConfig) => {
+        config: AutoLoaderConfig;
+        result: T;
+      },
+    ): Promise<{ config: AutoLoaderConfig; result: T }> {
+      const { config: nextConfig, result } = await mutator(this.stored);
+      this.stored = { ...nextConfig };
+      return { config: nextConfig, result };
     }
     async initializeIfMissing(): Promise<{ readonly created: boolean }> {
       return { created: false };
@@ -545,8 +553,8 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
 
     // Now change defaultPolicy — the skill should pick up the new default
     await repo.update(async (cfg) => {
-      cfg.defaultPolicy = "never";
-      return cfg;
+      const next = { ...cfg, defaultPolicy: "never" };
+      return { config: next, result: undefined };
     });
 
     readCfg = await repo.read();

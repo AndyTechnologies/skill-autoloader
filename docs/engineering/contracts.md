@@ -79,14 +79,14 @@ La incorporación de Zod como librería de validación runtime está planeada pa
 
 ## 7. Inventario de contratos críticos
 
-| Contrato                 | Archivo de definición                             | Archivo de validación                                                                   | Pruebas                                                              |
-| ------------------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `AutoLoaderConfig`       | `src/application/ports/config-repository.port.ts` | `src/adapters/outbound/filesystem/config-repository.adapter.ts` (`validateConfig`)      | `tests/integration/adapters/filesystem-config-repository.test.ts`    |
-| `DisableModelInvocation` | `src/domain/value-objects/match-rule.ts`          | `src/adapters/outbound/gentle-shell/registry.adapter.ts` (`readDisableModelInvocation`) | `tests/integration/adapters/gentle-shell-registry.test.ts` (F01-F28) |
-| `MatchRule`              | `src/domain/value-objects/match-rule.ts`          | `src/domain/value-objects/match-rule.ts` (`validateMatchRule`)                          | `tests/unit/domain/match-rule.test.ts`                               |
-| `PiInventorySkill`       | `src/application/ports/skill-catalog.port.ts`     | Validación implícita en adaptadores                                                     | `tests/integration/adapters/pi-skill-inventory.test.ts`              |
-| `Preferences`            | `src/domain/value-objects/autoloader-config.ts`   | `src/adapters/outbound/filesystem/config-repository.adapter.ts`                         | `tests/unit/application/lifecycle-handler.test.ts` (R4)              |
-| `SkillConfig`            | `src/application/ports/config-repository.port.ts` | `src/adapters/outbound/filesystem/config-repository.adapter.ts`                         | `tests/integration/adapters/filesystem-config-repository.test.ts`    |
+| Contrato                 | Archivo de definición                             | Archivo de validación                                                                                              | Pruebas                                                              |
+| ------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `AutoLoaderConfig`       | `src/application/ports/config-repository.port.ts` | `src/adapters/outbound/filesystem/config-repository.adapter.ts` (`validateConfig`)                                 | `tests/integration/adapters/filesystem-config-repository.test.ts`    |
+| `DisableModelInvocation` | `src/domain/value-objects/match-rule.ts`          | `src/adapters/outbound/gentle-shell/registry.adapter.ts` (`readDisableModelInvocation`)                            | `tests/integration/adapters/gentle-shell-registry.test.ts` (F01-F28) |
+| `MatchRule`              | `src/domain/value-objects/match-rule.ts`          | `src/domain/value-objects/match-rule.ts` (`validateMatchRule`)                                                     | `tests/unit/domain/match-rule.test.ts`                               |
+| `PiInventorySkill`       | `src/application/ports/skill-catalog.port.ts`     | Validación explícita vía `isPiInventorySkill()` (rejects null, whitespace-only, wrong types, invalid scope/origin) | `tests/unit/application/skill-catalog-port.test.ts` (C1-01 to C1-24) |
+| `Preferences`            | `src/domain/value-objects/autoloader-config.ts`   | `src/adapters/outbound/filesystem/config-repository.adapter.ts`                                                    | `tests/unit/application/lifecycle-handler.test.ts` (R4)              |
+| `SkillConfig`            | `src/application/ports/config-repository.port.ts` | `src/adapters/outbound/filesystem/config-repository.adapter.ts`                                                    | `tests/integration/adapters/filesystem-config-repository.test.ts`    |
 
 ## 8. Criterios de aceptación
 

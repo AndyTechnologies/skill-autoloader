@@ -26,23 +26,23 @@ All notable changes to Skill AutoLoader are documented in this file.
 - **P1.2**: `pathGlobs` relativization against `projectRoot` — `MatchEvaluator.matchGlobs()` now relativizes absolute context-file paths against the project root before glob evaluation. `projectRoot` propagated end-to-end from `before_agent_start` through `MatchContext`. Multiplatform: `PathOps` class uses `path.posix`/`path.win32` per path; backslashes normalized to `/` for glob engine.
 - **P1.3**: Character classes in glob patterns fixed — `[ab]`, `[a-z]`, `[^a]` emit real `[...]` classes preserving negation and ranges; malformed classes (unclosed, invalid range) safely return no match via try/catch.
 - **P1.4**: Registry trust bypass via `scope` fixed — `projectRoots` and `userRoots` separated; effective scope derived from canonical location (not registry free-text label); unknown/malformed scopes rejected; project-scoped skills rejected in untrusted projects regardless of `scope: user`; symlink targets validated against canonical roots.
-- **P1.5**: `disable-model-invocation` frontmatter parser hardened — invalid values (`1`, `0`, `null`, `"true"`, empty, etc.), duplicate keys, unclosed frontmatter, and read errors all return `invalid` (never `absent` or `enabled`). BOM handling added. Inline `#` comments inside quoted values preserved. 22 regression tests (F01–F28).
+- **P1.5**: `disable-model-invocation` frontmatter parser hardened — invalid values (`1`, `0`, `null`, `"true"`, empty, etc.), duplicate keys in any order, unclosed frontmatter, and read errors all return `invalid` (never `absent` or `enabled`). BOM handling added. Inline `#` comments inside quoted values preserved. 28 regression tests (F01–F28).
 - **P1.2**: Windows cross-volume (`C:` vs `D:`) and cross-UNC (`\\server1` vs `\\server2`) path escapes blocked — `matchGlobs()` rejects paths on different volumes/servers before relativization, even with glob `**`. Mixed Windows/POSIX root/path pairs rejected. 11 regression tests (P12-03 to P12-19).
 - **P1.6**: `ConfigRepositoryPort.write()` now requires `expectedRaw` (string | null) to prevent silent stale-snapshot overwrites. All lifecycle read+write operations converted to atomic `config.update()`. `UpdateConfiguration` uses atomic update. Per-process FIFO lock serializes all mutations per config path.
 - **P2.3**: `SkillConfig.policy` made optional (`policy?`) — `updateMatchRule()` no longer materializes `defaultPolicy` as an individual override when no individual policy exists. `ResolveSkills` applies `defaultPolicy` dynamically. Individual policies preserved on MatchRule edits. 4 regression tests.
-- **R1/R3**: Shared mutable state fully eliminated — `PiSystemPromptAdapter.sections`/`bindSections()`, `PiSkillInventoryAdapter.piSkills`/`setPiSkills()`, `Container.projectTrust` box removed. `sections`, `piSkills`, and `projectTrust` passed per-invocation through port/adapter contracts. 2 session isolation tests (S01, S02).
+- **R1/R3**: Shared mutable state fully eliminated — `PiSystemPromptAdapter.sections`/`bindSections()`, `PiSkillInventoryAdapter.piSkills`/`setPiSkills()`, `Container.projectTrust` box removed. `sections`, `piSkills`, and `projectTrust` passed per-invocation through port/adapter contracts. 3 session isolation tests (S01, S02, S03).
 - **R4**: `showLoadNotifications` preference now has runtime effect — `LoadSkills` logs a notification when skills are loaded and the preference is enabled. `softContextWarningCharacters` validated but runtime effect deferred (requires context-window info). 3 regression tests.
 - **P2.1**: `effectivePolicy` propagation verified in injected prompt output — each skill's resolved policy appears in `skill_autoloader` section, overriding `skill.policy`. 2 regression tests.
-- **P2.6**: `userSkillDirs()` verified to include all supported roots (`.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills` fallback, `CODEX_HOME` env var). No duplicates. Project root discovery works. Real filesystem discovery verified across user roots (`.gemini/skills`, `.claude/skills`). 4 regression tests.
+- **P2.6**: `userSkillDirs()` verified to include all supported roots (`.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills` fallback, `CODEX_HOME` env var). No duplicates. Project root discovery works. Real filesystem discovery verified across user roots (`.gemini/skills`, `.claude/skills`). 12 regression tests (P2.6-01 through P26-12). No test touches the real user HOME.
 
 - **C1**: `isPiInventorySkill` type guard added in `src/application/ports/skill-catalog.port.ts` to validate Pi inventory entries at the boundary before they enter the application layer. Replaced unsafe `as readonly PiInventorySkill[]` cast in `src/bootstrap/container.ts`. Typecheck passes.
 
 ### Testing
 
-- 231 tests across 22 files (0 failures) via `bun test` — up from 174 baseline, including new regression tests for every confirmed defect.
+- 295 tests across 24 files (0 failures) via `bun test` — up from 174 baseline, including new regression tests for every confirmed defect.
 - Typecheck, format, boundaries, package:check all pass.
-- `bun lint` passes with zero warnings on 59 files (CI green on Ubuntu/macOS/Windows with Bun 1.5.0).
-- New documentation: `docs/engineering/contracts.md` (verifiable contracts policy), `docs/engineering/regression-matrix.md` (traceability matrix).
+- `bun lint` passes with zero warnings on 61 files (CI green on Ubuntu/macOS/Windows with Bun 1.5.0).
+- Coverage: 94.45% functions, 90.61% lines.
 
 [v0.1.1] — 2025-12-20
 

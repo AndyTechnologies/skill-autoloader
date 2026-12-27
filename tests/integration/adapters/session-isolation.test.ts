@@ -9,18 +9,10 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { Container } from "../../../src/bootstrap/container.ts";
 import type {
-  ExtensionAPI,
   ExtensionContext,
+  BeforeAgentStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
 import type { PiInventorySkill } from "../../../src/application/ports/skill-catalog.port.ts";
-
-const logger: LoggerPort = {
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-};
 
 /**
  * Fake ExtensionAPI that records `before_agent_start` handlers and replays
@@ -28,13 +20,33 @@ const logger: LoggerPort = {
  */
 class FakeExtensionAPI {
   readonly beforeAgentStartHandlers = new Array<
-    (event: unknown, ctx: unknown) => Promise<unknown>
+    (
+      event: BeforeAgentStartEvent,
+      ctx: ExtensionContext,
+    ) => void | Promise<void>
   >();
 
-  on(event: string, handler: (event: unknown, ctx: unknown) => unknown): void {
+  on(
+    event: "before_agent_start",
+    handler: (
+      event: BeforeAgentStartEvent,
+      ctx: ExtensionContext,
+    ) => void | Promise<void>,
+  ): void;
+  on(
+    event: "session_start",
+    handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>,
+  ): void;
+  on(
+    event: string,
+    handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>,
+  ): void {
     if (event === "before_agent_start") {
       this.beforeAgentStartHandlers.push(
-        handler as (event: unknown, ctx: unknown) => Promise<unknown>,
+        handler as (
+          event: BeforeAgentStartEvent,
+          ctx: ExtensionContext,
+        ) => void | Promise<void>,
       );
     }
   }
@@ -103,15 +115,44 @@ function makeCtx(cwd: string, trusted: boolean): ExtensionContext {
     mode: "tui",
     hasUI: true,
     ui: {
-      select: async () => undefined,
-      confirm: async () => false,
-      input: async () => undefined,
-      editor: async () => undefined,
+      select: () => undefined,
+      confirm: () => false,
+      input: () => undefined,
+      editor: () => undefined,
       notify: () => {},
-    } as any,
+      onTerminalInput: () => () => {},
+      setStatus: () => {},
+      setWorkingMessage: () => {},
+      setWorkingVisible: () => {},
+      setTitle: () => {},
+      pasteToEditor: () => {},
+      setEditorText: () => {},
+      getEditorText: () => "",
+      theme: {},
+    },
     cwd,
     isProjectTrusted: () => trusted,
-  } as unknown as ExtensionContext;
+    signal: undefined,
+  };
+}
+
+function makeEvent(
+  sections: Record<string, string>,
+  skills: readonly PiInventorySkill[],
+  cwd: string,
+): BeforeAgentStartEvent {
+  return {
+    type: "before_agent_start",
+    systemPrompt: "",
+    messageType: "user",
+    prompt: "",
+    systemPromptOptions: {
+      sections,
+      cwd,
+      contextFiles: [],
+      skills: skills as never,
+    },
+  };
 }
 
 describe("R1/R3 — Session isolation through shared Container", () => {
@@ -144,28 +185,10 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       const ctxB = makeCtx("/workspace/project-b", false);
 
       // Interleave: A starts, B starts and completes, then A completes.
-      const promiseA = handler(
-        {
-          type: "before_agent_start",
-          systemPromptOptions: {
-            skills: piSkillsA,
-            sections: sectionsA,
-          },
-        } as never,
-        ctxA,
-      );
+      const promiseA = handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
 
       // B runs fully while A is suspended
-      await handler(
-        {
-          type: "before_agent_start",
-          systemPromptOptions: {
-            skills: piSkillsB,
-            sections: sectionsB,
-          },
-        } as never,
-        ctxB,
-      );
+      await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
 
       // A completes
       await promiseA;
@@ -213,27 +236,9 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       const ctxB = makeCtx("/workspace/beta", false);
 
       // B starts first, then A starts and completes first, then B completes.
-      const promiseB = handler(
-        {
-          type: "before_agent_start",
-          systemPromptOptions: {
-            skills: piSkillsB,
-            sections: sectionsB,
-          },
-        } as never,
-        ctxB,
-      );
+      const promiseB = handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
 
-      await handler(
-        {
-          type: "before_agent_start",
-          systemPromptOptions: {
-            skills: piSkillsA,
-            sections: sectionsA,
-          },
-        } as never,
-        ctxA,
-      );
+      await handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
 
       await promiseB;
 
@@ -278,28 +283,10 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       const ctxB = makeCtx("/workspace/beta", false);
 
       // A runs first
-      await handler(
-        {
-          type: "before_agent_start",
-          systemPromptOptions: {
-            skills: piSkillsA,
-            sections: sectionsA,
-          },
-        } as never,
-        ctxA,
-      );
+      await handler(makeEvent(sectionsA, piSkillsA, ctxA.cwd), ctxA);
 
       // B runs with empty skills - clears skill_autoloader
-      await handler(
-        {
-          type: "before_agent_start",
-          systemPromptOptions: {
-            skills: piSkillsB,
-            sections: sectionsB,
-          },
-        } as never,
-        ctxB,
-      );
+      await handler(makeEvent(sectionsB, piSkillsB, ctxB.cwd), ctxB);
 
       // A's section was injected
       expect(sectionsA.skill_autoloader).toContain("alpha");

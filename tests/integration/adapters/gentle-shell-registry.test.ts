@@ -726,11 +726,13 @@ describe("GentleShellRegistryAdapter", () => {
       await rm(iso2, { recursive: true, force: true });
     });
 
-    it("P2.6-04: skills discovered in all user roots are included via real filesystem discovery", async () => {
-      const home = homedir();
+    it("P2.6-04: skills discovered in all user roots via real filesystem discovery (temp home)", async () => {
+      // Use a temp home directory instead of the real user HOME — never touches
+      // the user's actual .gemini/skills or .claude/skills.
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
       const userRoots = [
-        join(home, ".gemini", "skills"),
-        join(home, ".claude", "skills"),
+        join(tempHome, ".gemini", "skills"),
+        join(tempHome, ".claude", "skills"),
       ];
       const skillDirs = [
         join(userRoots[0], "gemini-skill"),
@@ -738,7 +740,7 @@ describe("GentleShellRegistryAdapter", () => {
       ];
 
       try {
-        // Create user roots and SKILL.md files under the real user HOME
+        // Create user roots and SKILL.md files under temp home
         for (const skillDir of skillDirs) {
           await mkdir(skillDir, { recursive: true });
         }
@@ -753,12 +755,14 @@ describe("GentleShellRegistryAdapter", () => {
           "utf8",
         );
 
-        // Build a registry that references absolute paths in user roots
+        // Build a registry that references absolute paths under temp home
         const registryRows = [
           "| `gemini-skill` | gemini skill | user | " +
-            join(skillDirs[0], "SKILL.md") + " |",
+            join(skillDirs[0], "SKILL.md") +
+            " |",
           "| `claude-skill` | claude skill | user | " +
-            join(skillDirs[1], "SKILL.md") + " |",
+            join(skillDirs[1], "SKILL.md") +
+            " |",
         ].join("\n");
 
         const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
@@ -772,7 +776,12 @@ describe("GentleShellRegistryAdapter", () => {
         );
 
         const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
-        const skills = await adapter.discover();
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
         expect(skills.map((s) => s.name).sort()).toEqual([
           "claude-skill",
           "gemini-skill",
@@ -780,10 +789,240 @@ describe("GentleShellRegistryAdapter", () => {
 
         await rm(iso, { recursive: true, force: true });
       } finally {
-        // Clean up user root skill dirs created by this test
-        for (const skillDir of skillDirs) {
-          await rm(skillDir, { recursive: true, force: true }).catch(() => {});
-        }
+        // Clean up temp home only — never touches real user HOME
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("P26-05: antigravity-cli skills root is discovered", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const skillDir = join(
+        tempHome,
+        ".gemini",
+        "antigravity-cli",
+        "skills",
+        "cli-skill",
+      );
+      try {
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(join(skillDir, "SKILL.md"), "# cli skill", "utf8");
+
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            `| \`cli-skill\` | cli skill | user | ${join(skillDir, "SKILL.md")} |\n`,
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
+        expect(skills.map((s) => s.name)).toContain("cli-skill");
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("P26-06: .codex/skills fallback when CODEX_HOME is not defined", () => {
+      const originalCodexHome = process.env.CODEX_HOME;
+      delete process.env.CODEX_HOME;
+      try {
+        const dirs = userSkillDirs();
+        expect(dirs).toContain(join(homedir(), ".codex", "skills"));
+      } finally {
+        process.env.CODEX_HOME = originalCodexHome;
+      }
+    });
+
+    it("P26-07: CODEX_HOME/skills is used when CODEX_HOME is defined", () => {
+      const originalCodexHome = process.env.CODEX_HOME;
+      const codexHomeDir = join(tmpdir(), "codex-test-home");
+      process.env.CODEX_HOME = codexHomeDir;
+      try {
+        const dirs = userSkillDirs();
+        expect(dirs).toContain(join(codexHomeDir, "skills"));
+        expect(dirs).not.toContain(join(homedir(), ".codex", "skills"));
+      } finally {
+        process.env.CODEX_HOME = originalCodexHome;
+      }
+    });
+
+    it("P26-08: non-existent user root does not fail discovery", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      try {
+        // tempHome has no skill roots — discovery must not throw
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n",
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
+        expect(skills).toEqual([]);
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("P26-09: empty user root returns empty skill list", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const emptyRoot = join(tempHome, ".gemini", "skills");
+      await mkdir(emptyRoot, { recursive: true });
+      try {
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n",
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
+        expect(skills).toEqual([]);
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("P26-10: duplicate skill across roots is deduplicated", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const skillDir = join(tempHome, ".gemini", "skills", "dup-skill");
+      try {
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(join(skillDir, "SKILL.md"), "# dup skill", "utf8");
+
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        // Same skill referenced twice (two different paths to same file via registry)
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            `| \`dup-skill\` | dup skill | user | ${join(skillDir, "SKILL.md")} |\n` +
+            `| \`dup-skill\` | dup skill | user | ${join(skillDir, "SKILL.md")} |\n`,
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
+        const names = skills.map((s) => s.name);
+        expect(names.filter((n) => n === "dup-skill")).toHaveLength(1);
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("P26-11: symlink target outside allowed roots is rejected", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const outsideDir = join(tmpdir(), "outside-skill");
+      const skillDir = join(tempHome, ".gemini", "skills", "link-skill");
+      try {
+        // Create a real skill dir outside allowed roots
+        await mkdir(outsideDir, { recursive: true });
+        await writeFile(
+          join(outsideDir, "SKILL.md"),
+          "# outside skill",
+          "utf8",
+        );
+
+        // Create a symlink inside an allowed root pointing outside
+        await mkdir(skillDir, { recursive: true });
+        await symlink(join(outsideDir, "SKILL.md"), join(skillDir, "SKILL.md"));
+
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            `| \`link-skill\` | link skill | user | ${join(skillDir, "SKILL.md")} |\n`,
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
+        expect(skills.map((s) => s.name)).not.toContain("link-skill");
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+        await rm(outsideDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    it("P26-12: multiple user roots with different scopes", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const projectDir = join(tempHome, ".gemini", "skills", "proj-skill");
+      const userDir = join(tempHome, ".claude", "skills", "user-skill");
+      try {
+        await mkdir(projectDir, { recursive: true });
+        await writeFile(
+          join(projectDir, "SKILL.md"),
+          "# project skill",
+          "utf8",
+        );
+        await mkdir(userDir, { recursive: true });
+        await writeFile(join(userDir, "SKILL.md"), "# user skill", "utf8");
+
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            `| \`proj-skill\` | project skill | project | ${join(projectDir, "SKILL.md")} |\n` +
+            `| \`user-skill\` | user skill | user | ${join(userDir, "SKILL.md")} |\n`,
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          tempHome,
+        );
+        const names = skills.map((s) => s.name).sort();
+        expect(names).toEqual(["proj-skill", "user-skill"]);
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
       }
     });
   });

@@ -31,13 +31,28 @@ export function isPiInventorySkill(value: unknown): value is PiInventorySkill {
   if (!isPlainObject(value)) {
     return false;
   }
-  if (typeof value.name !== "string" || value.name.length === 0) {
+  if (typeof value.name !== "string" || value.name.trim().length === 0) {
     return false;
   }
-  if (typeof value.filePath !== "string" || value.filePath.length === 0) {
+  if (
+    typeof value.filePath !== "string" ||
+    value.filePath.trim().length === 0
+  ) {
     return false;
   }
-  if (value.disableModelInvocation !== undefined && typeof value.disableModelInvocation !== "boolean") {
+  if (value.baseDir !== undefined && typeof value.baseDir !== "string") {
+    return false;
+  }
+  if (
+    value.description !== undefined &&
+    typeof value.description !== "string"
+  ) {
+    return false;
+  }
+  if (
+    value.disableModelInvocation !== undefined &&
+    typeof value.disableModelInvocation !== "boolean"
+  ) {
     return false;
   }
   if (value.sourceInfo !== undefined) {
@@ -45,12 +60,18 @@ export function isPiInventorySkill(value: unknown): value is PiInventorySkill {
       return false;
     }
     const si = value.sourceInfo;
-    if (si.scope !== undefined && si.scope !== null &&
-        !["user", "project", "temporary"].includes(si.scope as string)) {
+    if (
+      si.scope === null ||
+      (si.scope !== undefined &&
+        !["user", "project", "temporary"].includes(si.scope as string))
+    ) {
       return false;
     }
-    if (si.origin !== undefined && si.origin !== null &&
-        !["package", "top-level"].includes(si.origin as string)) {
+    if (
+      si.origin === null ||
+      (si.origin !== undefined &&
+        !["package", "top-level"].includes(si.origin as string))
+    ) {
       return false;
     }
     if (si.baseDir !== undefined && typeof si.baseDir !== "string") {

@@ -48,37 +48,37 @@ interface RegistryEntry {
  * User skill roots (S5f). Treated as an allowlist: only skills beneath these
  * directories (plus the project roots) may be loaded from the registry.
  */
-export function userSkillDirs(): string[] {
-  const home = homedir();
+export function userSkillDirs(home?: string): string[] {
+  const resolvedHome = home ?? homedir();
   const dirs: string[] = [
-    joinUserRoot(home, ".agents", "skills"),
-    joinUserRoot(home, ".config", "opencode", "skills"),
-    joinUserRoot(home, ".claude", "skills"),
-    joinUserRoot(home, ".pi", "agent", "skills"),
-    joinUserRoot(home, ".config", "agents", "skills"),
-    joinUserRoot(home, ".kimi-code", "skills"),
-    joinUserRoot(home, ".kimi", "skills"),
-    joinUserRoot(home, ".config", "kilo", "skills"),
-    joinUserRoot(home, ".gemini", "skills"),
-    joinUserRoot(home, ".gemini", "config", "skills"),
-    joinUserRoot(home, ".gemini", "antigravity", "skills"),
-    joinUserRoot(home, ".gemini", "antigravity-desktop", "skills"),
-    joinUserRoot(home, ".gemini", "antigravity-cli", "skills"),
-    joinUserRoot(home, ".cursor", "skills"),
-    joinUserRoot(home, ".copilot", "skills"),
-    joinUserRoot(home, ".codeium", "windsurf", "skills"),
-    joinUserRoot(home, ".qwen", "skills"),
-    joinUserRoot(home, ".kiro", "skills"),
-    joinUserRoot(home, ".openclaw", "skills"),
-    joinUserRoot(home, ".hermes", "skills"),
-    joinUserRoot(home, ".trae", "skills"),
+    joinUserRoot(resolvedHome, ".agents", "skills"),
+    joinUserRoot(resolvedHome, ".config", "opencode", "skills"),
+    joinUserRoot(resolvedHome, ".claude", "skills"),
+    joinUserRoot(resolvedHome, ".pi", "agent", "skills"),
+    joinUserRoot(resolvedHome, ".config", "agents", "skills"),
+    joinUserRoot(resolvedHome, ".kimi-code", "skills"),
+    joinUserRoot(resolvedHome, ".kimi", "skills"),
+    joinUserRoot(resolvedHome, ".config", "kilo", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "config", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "antigravity", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "antigravity-desktop", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "antigravity-cli", "skills"),
+    joinUserRoot(resolvedHome, ".cursor", "skills"),
+    joinUserRoot(resolvedHome, ".copilot", "skills"),
+    joinUserRoot(resolvedHome, ".codeium", "windsurf", "skills"),
+    joinUserRoot(resolvedHome, ".qwen", "skills"),
+    joinUserRoot(resolvedHome, ".kiro", "skills"),
+    joinUserRoot(resolvedHome, ".openclaw", "skills"),
+    joinUserRoot(resolvedHome, ".hermes", "skills"),
+    joinUserRoot(resolvedHome, ".trae", "skills"),
   ];
   const codexHome = process.env.CODEX_HOME;
   if (codexHome) {
     dirs.push(resolve(codexHome, "skills"));
   } else {
     // Fallback: add .codex/skills under home when CODEX_HOME is not defined
-    const fallback = resolve(home, ".codex", "skills");
+    const fallback = resolve(resolvedHome, ".codex", "skills");
     // Avoid duplicate if already present
     if (!dirs.includes(fallback)) {
       dirs.push(fallback);
@@ -95,14 +95,17 @@ function joinUserRoot(home: string, ...parts: string[]): string {
  * Returns the project roots and user roots as separate collections.
  * Project roots are relative to `cwd`; user roots are absolute user-home paths.
  */
-function separateSkillRoots(cwd: string): {
+function separateSkillRoots(
+  cwd: string,
+  home?: string,
+): {
   projectRoots: string[];
   userRoots: string[];
 } {
   const projectRoots: string[] = PROJECT_SKILL_ROOTS.map((root) =>
     resolve(cwd, root),
   );
-  const userRoots: string[] = userSkillDirs();
+  const userRoots: string[] = userSkillDirs(home);
   return { projectRoots, userRoots };
 }
 
@@ -114,11 +117,14 @@ function separateSkillRoots(cwd: string): {
  * resolves `/var/folders` symlinks, so an unresolved root would no longer be
  * a prefix of a canonical skill path beneath it (S5d/f).
  */
-async function resolvedSkillRoots(cwd: string): Promise<{
+async function resolvedSkillRoots(
+  cwd: string,
+  home?: string,
+): Promise<{
   projectRoots: string[];
   userRoots: string[];
 }> {
-  const { projectRoots, userRoots } = separateSkillRoots(cwd);
+  const { projectRoots, userRoots } = separateSkillRoots(cwd, home);
   const resolvedProject: string[] = [];
   for (const root of projectRoots) {
     try {
@@ -280,7 +286,7 @@ const MAX_FRONTMATTER_BYTES = 64 * 1024; // 64KB
  * - Comentarios al final de línea son válidos; `#` dentro de valores
  *   entrecomillados no se trata como comentario.
  */
-async function readDisableModelInvocation(
+export async function readDisableModelInvocation(
   skillMdPath: string,
 ): Promise<DisableModelInvocation> {
   let content: string;
@@ -337,6 +343,9 @@ async function readDisableModelInvocation(
   const frontmatterLines = lines.slice(1, frontmatterEnd);
 
   const seenKeys = new Set<string>();
+  let dmiValue: "enabled" | "disabled" | null = null;
+  let dmiInvalid = false;
+  let dmiDuplicate = false;
 
   for (const line of frontmatterLines) {
     // Skip empty lines
@@ -395,16 +404,15 @@ async function readDisableModelInvocation(
     }
 
     // Strip surrounding quotes from the value for comparison
-    const unquoted = stripSurroundingQuotes(valueRaw);
-
     // Detect duplicate keys — any duplicate invalidates the whole setting for
     // this key. We keep scanning so ALL duplicates are detected.
     if (seenKeys.has(key)) {
       if (key === "disable-model-invocation") {
-        return { kind: "invalid", reason: `duplicate key: ${key}` };
+        dmiDuplicate = true;
       }
+    } else {
+      seenKeys.add(key);
     }
-    seenKeys.add(key);
 
     if (key !== "disable-model-invocation") {
       continue;
@@ -413,43 +421,37 @@ async function readDisableModelInvocation(
     // P1.5-A: Strict boolean validation WITHOUT stripping quotes.
     // `"false"` and `'true'` are quoted strings, not booleans.
     // Only unquoted `true`/`false` (case-insensitive) are accepted.
+    // Do NOT return early — a later duplicate key invalidates the whole
+    // setting, so we must scan ALL frontmatter lines before deciding.
     if (valueRaw.startsWith('"') || valueRaw.startsWith("'")) {
-      return { kind: "invalid", reason: `quoted value: ${valueRaw}` };
+      dmiInvalid = true;
+      continue;
     }
 
-    // P1.5: Strict boolean validation. Only `true`/`false` (case-insensitive)
-    // are accepted. Everything else is `invalid`.
-    const normalized = unquoted.toLowerCase();
+    const normalized = valueRaw.toLowerCase();
     if (normalized === "true") {
-      return { kind: "enabled" };
+      dmiValue = "enabled";
+    } else if (normalized === "false") {
+      dmiValue = "disabled";
+    } else {
+      dmiInvalid = true;
     }
-    if (normalized === "false") {
-      return { kind: "disabled" };
-    }
-
-    // Any other value (1, 0, null, yes, no, on, off, quoted strings, etc.)
-    // is invalid → block auto-invocation.
-    return { kind: "invalid", reason: `invalid value: ${valueRaw}` };
   }
 
-  // Property not found in frontmatter → absent (not enabled)
-  return { kind: "absent" };
-}
-
-/**
- * Strips matching surrounding quotes from a value.
- * Returns the value unchanged if it is not quoted or quotes don't match.
- */
-function stripSurroundingQuotes(value: string): string {
-  const trimmed = value.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
+  // After scanning ALL lines: duplicates or invalid values → invalid.
+  if (dmiInvalid || dmiDuplicate) {
+    return {
+      kind: "invalid",
+      reason: "duplicate or invalid disable-model-invocation",
+    };
   }
-  return trimmed;
+
+  // Property never seen → absent (not enabled).
+  if (dmiValue === null) {
+    return { kind: "absent" };
+  }
+
+  return dmiValue === "enabled" ? { kind: "enabled" } : { kind: "disabled" };
 }
 
 /**
@@ -527,6 +529,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
     cwd?: string,
     _piSkills?: readonly PiInventorySkill[],
     isProjectTrusted?: () => boolean,
+    home?: string,
   ): Promise<readonly Skill[]> {
     const effectiveCwd = cwd ?? this.cwd;
     const trusted = isProjectTrusted
@@ -566,7 +569,10 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     // Rule f: skill roots allowlist — resolved once per discover() call so
     // canonical skill paths are compared against canonical roots.
-    const { projectRoots, userRoots } = await resolvedSkillRoots(effectiveCwd);
+    const { projectRoots, userRoots } = await resolvedSkillRoots(
+      effectiveCwd,
+      home,
+    );
 
     for (const entry of entries) {
       // ODD-05: reject unknown/malformed scopes explicitly.

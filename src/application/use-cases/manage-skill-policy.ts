@@ -62,8 +62,12 @@ export class ManageSkillPolicy {
           ? { disableModelInvocation: existing.disableModelInvocation }
           : {}),
       };
-      cfg.skills[key] = next;
-      return { config: cfg, result: undefined };
+      // P1.6: inmutabilidad — construir un nuevo objeto de configuración en
+      // lugar de mutar cfg.skills[key] directamente. Readonly es superficial:
+      // habilidades sigue siendo mutable si no se clona el mapa.
+      const nextSkills = { ...cfg.skills, [key]: next };
+      const nextConfig = { ...cfg, skills: nextSkills };
+      return { config: nextConfig, result: undefined };
     });
     this.logger.info(
       `policy updated for ${identity.name}:${identity.scope}:${identity.source}: ${policy}`,
@@ -114,8 +118,9 @@ export class ManageSkillPolicy {
           ? { disableModelInvocation: existing.disableModelInvocation }
           : {}),
       };
-      cfg.skills[key] = next;
-      return { config: cfg, result: undefined };
+      const nextSkills = { ...cfg.skills, [key]: next };
+      const nextConfig = { ...cfg, skills: nextSkills };
+      return { config: nextConfig, result: undefined };
     });
     this.logger.info(
       `match rule updated for ${identity.name}:${identity.scope}:${identity.source}`,
