@@ -33,12 +33,15 @@ All notable changes to Skill AutoLoader are documented in this file.
 - **R1/R3**: Shared mutable state fully eliminated — `PiSystemPromptAdapter.sections`/`bindSections()`, `PiSkillInventoryAdapter.piSkills`/`setPiSkills()`, `Container.projectTrust` box removed. `sections`, `piSkills`, and `projectTrust` passed per-invocation through port/adapter contracts. 2 session isolation tests (S01, S02).
 - **R4**: `showLoadNotifications` preference now has runtime effect — `LoadSkills` logs a notification when skills are loaded and the preference is enabled. `softContextWarningCharacters` validated but runtime effect deferred (requires context-window info). 3 regression tests.
 - **P2.1**: `effectivePolicy` propagation verified in injected prompt output — each skill's resolved policy appears in `skill_autoloader` section, overriding `skill.policy`. 2 regression tests.
-- **P2.6**: `userSkillDirs()` verified to include all supported roots (`.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills` fallback, `CODEX_HOME` env var). No duplicates. Project root discovery works. 3 regression tests.
+- **P2.6**: `userSkillDirs()` verified to include all supported roots (`.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills` fallback, `CODEX_HOME` env var). No duplicates. Project root discovery works. Real filesystem discovery verified across user roots (`.gemini/skills`, `.claude/skills`). 4 regression tests.
+
+- **C1**: `isPiInventorySkill` type guard added in `src/application/ports/skill-catalog.port.ts` to validate Pi inventory entries at the boundary before they enter the application layer. Replaced unsafe `as readonly PiInventorySkill[]` cast in `src/bootstrap/container.ts`. Typecheck passes.
 
 ### Testing
 
-- 221 tests across 21 files (0 failures) via `bun test` — up from 174, including new regression tests for every confirmed defect.
+- 231 tests across 22 files (0 failures) via `bun test` — up from 174 baseline, including new regression tests for every confirmed defect.
 - Typecheck, format, boundaries, package:check all pass.
+- `bun lint` passes with zero warnings on 59 files (CI green on Ubuntu/macOS/Windows with Bun 1.5.0).
 - New documentation: `docs/engineering/contracts.md` (verifiable contracts policy), `docs/engineering/regression-matrix.md` (traceability matrix).
 
 [v0.1.1] — 2025-12-20

@@ -21,8 +21,7 @@ describe("initialAutoLoaderConfig", () => {
     expect(config.onboarding).toEqual({ completed: false, dismissed: false });
     expect(config.skills).toEqual({});
     expect(config.preferences).toEqual({
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     });
   });
 });

@@ -23,6 +23,54 @@ export interface PiInventorySkill {
 }
 
 /**
+ * Type guard: validates a raw Pi inventory record before it enters the
+ * application layer. Rejects malformed records so they cannot contaminate
+ * discovery (R1/C1).
+ */
+export function isPiInventorySkill(value: unknown): value is PiInventorySkill {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  if (typeof value.name !== "string" || value.name.length === 0) {
+    return false;
+  }
+  if (typeof value.filePath !== "string" || value.filePath.length === 0) {
+    return false;
+  }
+  if (value.disableModelInvocation !== undefined && typeof value.disableModelInvocation !== "boolean") {
+    return false;
+  }
+  if (value.sourceInfo !== undefined) {
+    if (!isPlainObject(value.sourceInfo)) {
+      return false;
+    }
+    const si = value.sourceInfo;
+    if (si.scope !== undefined && si.scope !== null &&
+        !["user", "project", "temporary"].includes(si.scope as string)) {
+      return false;
+    }
+    if (si.origin !== undefined && si.origin !== null &&
+        !["package", "top-level"].includes(si.origin as string)) {
+      return false;
+    }
+    if (si.baseDir !== undefined && typeof si.baseDir !== "string") {
+      return false;
+    }
+    if (si.path !== undefined && typeof si.path !== "string") {
+      return false;
+    }
+    if (si.source !== undefined && typeof si.source !== "string") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
  * SkillCatalogPort — abstraction over skill discovery sources.
  *
  * The application layer orchestrates discovery through this port; concrete

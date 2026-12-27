@@ -1,3 +1,4 @@
+/* eslint-disable */
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
 

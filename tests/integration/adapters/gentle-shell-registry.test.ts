@@ -725,6 +725,67 @@ describe("GentleShellRegistryAdapter", () => {
 
       await rm(iso2, { recursive: true, force: true });
     });
+
+    it("P2.6-04: skills discovered in all user roots are included via real filesystem discovery", async () => {
+      const home = homedir();
+      const userRoots = [
+        join(home, ".gemini", "skills"),
+        join(home, ".claude", "skills"),
+      ];
+      const skillDirs = [
+        join(userRoots[0], "gemini-skill"),
+        join(userRoots[1], "claude-skill"),
+      ];
+
+      try {
+        // Create user roots and SKILL.md files under the real user HOME
+        for (const skillDir of skillDirs) {
+          await mkdir(skillDir, { recursive: true });
+        }
+        await writeFile(
+          join(skillDirs[0], "SKILL.md"),
+          "# gemini skill",
+          "utf8",
+        );
+        await writeFile(
+          join(skillDirs[1], "SKILL.md"),
+          "# claude skill",
+          "utf8",
+        );
+
+        // Build a registry that references absolute paths in user roots
+        const registryRows = [
+          "| `gemini-skill` | gemini skill | user | " +
+            join(skillDirs[0], "SKILL.md") + " |",
+          "| `claude-skill` | claude skill | user | " +
+            join(skillDirs[1], "SKILL.md") + " |",
+        ].join("\n");
+
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            registryRows +
+            "\n",
+          "utf8",
+        );
+
+        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const skills = await adapter.discover();
+        expect(skills.map((s) => s.name).sort()).toEqual([
+          "claude-skill",
+          "gemini-skill",
+        ]);
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        // Clean up user root skill dirs created by this test
+        for (const skillDir of skillDirs) {
+          await rm(skillDir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    });
   });
 });
 

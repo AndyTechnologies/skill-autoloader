@@ -141,18 +141,24 @@ export class LifecycleHandler {
       .filter((resolution) => this.isSelected(resolution, matchContext))
       .map((resolution) => resolution.skill);
 
-    await this.loadSkills.execute(sections, selected, (skill) => {
-      const resolution = resolved.find(
-        (r) =>
-          skillIdToString(r.skill.identity) === skillIdToString(skill.identity),
-      );
-      // P2.1: propagate the *resolved* effective policy, not the discovery
-      // default (skill.policy). resolution?.policy carries the policy that
-      // ResolveSkills actually determined (configured > default).
-      const reason =
-        resolution?.reason ?? `activated via ${skill.policy} policy`;
-      return { reason, effectivePolicy: resolution?.policy ?? skill.policy };
-    });
+    await this.loadSkills.execute(
+      sections,
+      selected,
+      (skill) => {
+        const resolution = resolved.find(
+          (r) =>
+            skillIdToString(r.skill.identity) ===
+            skillIdToString(skill.identity),
+        );
+        // P2.1: propagate the *resolved* effective policy, not the discovery
+        // default (skill.policy). resolution?.policy carries the policy that
+        // ResolveSkills actually determined (configured > default).
+        const reason =
+          resolution?.reason ?? `activated via ${skill.policy} policy`;
+        return { reason, effectivePolicy: resolution?.policy ?? skill.policy };
+      },
+      ctx ? this.uiFor(ctx) : undefined,
+    );
   }
 
   async handleSessionShutdown(_ctx: ExtensionContext): Promise<void> {
@@ -220,9 +226,12 @@ export class LifecycleHandler {
       switch (choice) {
         case "configure": {
           await this.openManagementMenu(ctx, cfg);
-          await this.config.update(async (current) => ({
-            ...current,
-            onboarding: { completed: true, dismissed: false },
+          await this.config.update((current) => ({
+            config: {
+              ...current,
+              onboarding: { completed: true, dismissed: false },
+            },
+            result: undefined,
           }));
           break;
         }
@@ -230,6 +239,7 @@ export class LifecycleHandler {
           const skills = await this.discoverSkills.execute(ctx.cwd);
           await this.openManagementMenu(ctx, cfg);
           // P1.8: add missing skills and mark onboarding complete atomically.
+          // eslint-disable-next-line @typescript-eslint/require-await
           await this.config.update(async (currentCfg) => {
             const next: AutoLoaderConfig = {
               ...currentCfg,
@@ -242,16 +252,22 @@ export class LifecycleHandler {
               }
             }
             return {
-              ...next,
-              onboarding: { completed: true, dismissed: false },
+              config: {
+                ...next,
+                onboarding: { completed: true, dismissed: false },
+              },
+              result: undefined,
             };
           });
           break;
         }
         case "later": {
-          await this.config.update(async (cfg) => ({
-            ...cfg,
-            onboarding: { completed: false, dismissed: true },
+          await this.config.update((cfg) => ({
+            config: {
+              ...cfg,
+              onboarding: { completed: false, dismissed: true },
+            },
+            result: undefined,
           }));
           this.logger.debug("onboarding: dismissed by user");
           break;
@@ -443,9 +459,9 @@ export class LifecycleHandler {
         try {
           // P1.8: Only defaultPolicy changes; individual skills are preserved.
           // Uses atomic update() so concurrent changes cannot be lost.
-          await this.config.update(async (currentCfg) => ({
-            ...currentCfg,
-            defaultPolicy: policy,
+          await this.config.update((currentCfg) => ({
+            config: { ...currentCfg, defaultPolicy: policy },
+            result: undefined,
           }));
           interaction.notify({
             message: `skill-autoloader: default policy set to ${policy}`,

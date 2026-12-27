@@ -3,6 +3,7 @@ import type { SkillContent } from "../ports/skill-content.port.ts";
 import type { PromptInjectorPort } from "../ports/prompt-injector.port.ts";
 import type { SkillCatalogPort } from "../ports/skill-catalog.port.ts";
 import type { SkillContentPort } from "../ports/skill-content.port.ts";
+import type { InteractionPort } from "../ports/interaction.port.ts";
 import type { ActivationPolicy } from "../../domain/value-objects/activation-policy.ts";
 import type { Preferences } from "../../domain/value-objects/autoloader-config.ts";
 import type { LoggerPort } from "../ports/logger.port.ts";
@@ -21,9 +22,7 @@ export interface LoadedSkill {
  * LoadSkills — use case: read selected skills' SKILL.md and prepare injection.
  *
  * R4: `showLoadNotifications` preference controls whether a notification is
- * logged when skills are loaded. `softContextWarningCharacters` is validated
- * in config but requires context-window information not available at this
- * layer; its runtime effect is deferred to a future phase.
+ * shown via `InteractionPort.notify()` when skills are loaded.
  */
 export class LoadSkills {
   constructor(
@@ -41,6 +40,7 @@ export class LoadSkills {
       reason: string;
       effectivePolicy: ActivationPolicy;
     },
+    interaction?: InteractionPort,
   ): Promise<readonly LoadedSkill[]> {
     const loaded: LoadedSkill[] = [];
     for (const skill of skills) {
@@ -69,14 +69,15 @@ export class LoadSkills {
       })),
     );
 
-    // R4: showLoadNotifications — when enabled, notify about loaded skills.
-    // Notification failure does not fail skill loading.
+    // R4: showLoadNotifications — when enabled, notify via InteractionPort
+    // about loaded skills. Notification failure does not fail skill loading.
     const prefs = await this.getPreferences();
-    if (prefs.showLoadNotifications && loaded.length > 0) {
+    if (prefs.showLoadNotifications && loaded.length > 0 && interaction) {
       try {
-        this.logger.info(
-          `skill-autoloader: ${loaded.length} skill(s) loaded and injected`,
-        );
+        interaction.notify({
+          message: `skill-autoloader: ${loaded.length} skill(s) loaded`,
+          kind: "info",
+        });
       } catch {
         // Notification failure is non-fatal: loading continues.
       }

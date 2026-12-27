@@ -55,8 +55,7 @@ function fullConfig(
     defaultPolicy: "optional",
     skills: {},
     preferences: {
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     },
     ...overrides,
   };
@@ -71,8 +70,7 @@ describe("FilesystemConfigRepository", () => {
     expect(config.onboarding).toEqual({ completed: false, dismissed: false });
     expect(config.skills).toEqual({});
     expect(config.preferences).toEqual({
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     });
   });
 
@@ -621,5 +619,135 @@ describe("FilesystemConfigRepository - Real Concurrency (ODD-03)", () => {
     // The original content should be preserved (external write won)
     const current = JSON.parse(await readFile(configPath(), "utf8"));
     expect(current.onboarding.completed).toBe(true);
+  });
+
+  /**
+   * P1.6-B: ConfigRepository.update() persists the config returned by the
+   * mutator, not the object the mutator received.
+   */
+  describe("P1.6-B: update() mutator persistence", () => {
+    it("C01: mutator returns { config, result } - returned config persists", async () => {
+      const repo = new FilesystemConfigRepository();
+      await repo.write(initialAutoLoaderConfig(), null);
+
+      const result = await repo.update(async (current) => ({
+        config: { ...current, defaultPolicy: "always" },
+        result: "policy-updated",
+      }));
+
+      expect(result.config.defaultPolicy).toBe("always");
+      expect(result.result).toBe("policy-updated");
+
+      const persisted = await repo.read();
+      expect(persisted.defaultPolicy).toBe("always");
+    });
+
+    it("C02: mutator returns a distinct config object - the new object persists", async () => {
+      const repo = new FilesystemConfigRepository();
+      await repo.write(initialAutoLoaderConfig(), null);
+
+      const originalConfig = await repo.read();
+      const newConfig = {
+        ...originalConfig,
+        defaultPolicy: "disabled",
+      };
+
+      await repo.update(async (_current) => ({
+        config: newConfig,
+        result: undefined,
+      }));
+
+      const persisted = await repo.read();
+      expect(persisted.defaultPolicy).toBe("disabled");
+      // Should not be the same object identity
+      expect(persisted).not.toBe(originalConfig);
+    });
+
+    it("C03: mutator error - no partial write persists", async () => {
+      const repo = new FilesystemConfigRepository();
+      await repo.write(initialAutoLoaderConfig(), null);
+
+      const before = await repo.read();
+
+      await expect(
+        repo.update(async (_current) => {
+          throw new Error("mutator failure");
+        }),
+      ).rejects.toThrow("mutator failure");
+
+      const after = await repo.read();
+      expect(after.defaultPolicy).toBe(before.defaultPolicy);
+    });
+
+    it("C04: mutator returns invalid config - rejected and original preserved", async () => {
+      const repo = new FilesystemConfigRepository();
+      await repo.write(initialAutoLoaderConfig(), null);
+
+      const before = await repo.read();
+
+      await expect(
+        repo.update(async (_current) => {
+          const current = _current as AutoLoaderConfig;
+          const next = { ...current, defaultPolicy: "invalid-policy" };
+          return {
+            config: next as unknown as AutoLoaderConfig,
+            result: undefined,
+          };
+        }),
+      ).rejects.toThrow();
+
+      const after = await repo.read();
+      expect(after.defaultPolicy).toBe(before.defaultPolicy);
+    });
+
+    it("C05: two concurrent update() calls - both changes survive", async () => {
+      const repo1 = new FilesystemConfigRepository();
+      const repo2 = new FilesystemConfigRepository();
+
+      await repo1.write(initialAutoLoaderConfig(), null);
+
+      const barrier = deferred();
+      const p1 = (async () => {
+        await barrier.promise;
+        return repo1.update(async (c) => ({
+          config: { ...c, defaultPolicy: "always" },
+          result: "first",
+        }));
+      })();
+      const p2 = (async () => {
+        await barrier.promise;
+        return repo2.update(async (c) => ({
+          config: { ...c, onboarding: { completed: true, dismissed: false } },
+          result: "second",
+        }));
+      })();
+      barrier.resolve();
+
+      const results = await Promise.allSettled([p1, p2]);
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter((r) => r.status === "rejected");
+
+      expect(fulfilled.length).toBe(2);
+      expect(rejected.length).toBe(0);
+
+      // Verify both changes are present because update() serializes access
+      // and the second reads the first's changes.
+      const persisted = await repo1.read();
+      expect(persisted.defaultPolicy).toBe("always");
+      expect(persisted.onboarding.completed).toBe(true);
+    });
+
+    it("C06: result value returned correctly", async () => {
+      const repo = new FilesystemConfigRepository();
+      await repo.write(initialAutoLoaderConfig(), null);
+
+      const { result } = await repo.update(async (c) => ({
+        config: { ...c, defaultPolicy: "match" },
+        result: "updated-result",
+      }));
+
+      expect(result).toBe("updated-result");
+    });
   });
 });

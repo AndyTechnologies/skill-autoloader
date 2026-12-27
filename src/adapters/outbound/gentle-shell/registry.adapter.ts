@@ -3,10 +3,8 @@ import type { SkillCatalogPort } from "../../../application/ports/skill-catalog.
 import type { PiInventorySkill } from "../../../application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../../domain/value-objects/activation-policy.ts";
-import {
-  isDisableModelInvocationEnabled,
-  DisableModelInvocation,
-} from "../../../domain/value-objects/match-rule.ts";
+import type { DisableModelInvocation } from "../../../domain/value-objects/match-rule.ts";
+
 import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 import { type DiscoveredSkill } from "../pi/skill-inventory.adapter.ts";
 import { promises as fs, type Stats } from "node:fs";
@@ -255,10 +253,6 @@ function normalizePath(p: string): string {
  *   isExplicit indicates whether the value was explicitly set (true or false)
  *   If only absent/undefined, isExplicit is false and value is "absent"
  */
-type DisableModelInvocationResult =
-  | { readonly value: true; readonly isExplicit: true }
-  | { readonly value: false; readonly isExplicit: true }
-  | { readonly value: "absent"; readonly isExplicit: false };
 
 /**
  * Maximum bytes of the file to read for frontmatter extraction.
@@ -317,27 +311,19 @@ async function readDisableModelInvocation(
     content = content.slice(1);
   }
 
-  // P1.5: Handle CRLF (`---\r\n`) and LF (`---\n`) delimiters.
-  // El delimitador inicial debe estar al inicio de una línea.
+  // P1.5-C: The opening delimiter `---` must be at the very start of the file
+  // (after optional BOM). Markdown content before `---` means this is NOT
+  // frontmatter — it could be a horizontal rule or section divider.
   const lines = content.split(/\r?\n/);
-  let frontmatterStart = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line === "---") {
-      frontmatterStart = i;
-      break;
-    }
-  }
-
-  if (frontmatterStart === -1) {
-    // No frontmatter delimiter at line start → valid absence of metadata
+  if (lines[0] !== "---") {
+    // No frontmatter at the start of the file → valid absence of metadata
     return { kind: "absent" };
   }
 
   // Find closing delimiter — must be at line start after the opening one
   let frontmatterEnd = -1;
-  for (let i = frontmatterStart + 1; i < lines.length; i++) {
-    if (lines[i] === "---" || lines[i] === "---") {
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === "---") {
       frontmatterEnd = i;
       break;
     }
@@ -348,7 +334,7 @@ async function readDisableModelInvocation(
     return { kind: "invalid", reason: "unclosed frontmatter" };
   }
 
-  const frontmatterLines = lines.slice(frontmatterStart + 1, frontmatterEnd);
+  const frontmatterLines = lines.slice(1, frontmatterEnd);
 
   const seenKeys = new Set<string>();
 
@@ -399,7 +385,6 @@ async function readDisableModelInvocation(
     }
 
     if (commentStart !== -1) {
-      valueRaw = line.slice(commentStart + 1).trim();
       // valueRaw is the comment text, not the value — value is between separator and #
       // Re-extract: everything after colon up to comment start
       const colonIdx = line.indexOf(":");
@@ -412,14 +397,24 @@ async function readDisableModelInvocation(
     // Strip surrounding quotes from the value for comparison
     const unquoted = stripSurroundingQuotes(valueRaw);
 
-    // Detect duplicate keys
+    // Detect duplicate keys — any duplicate invalidates the whole setting for
+    // this key. We keep scanning so ALL duplicates are detected.
     if (seenKeys.has(key)) {
-      return { kind: "invalid", reason: `duplicate key: ${key}` };
+      if (key === "disable-model-invocation") {
+        return { kind: "invalid", reason: `duplicate key: ${key}` };
+      }
     }
     seenKeys.add(key);
 
     if (key !== "disable-model-invocation") {
       continue;
+    }
+
+    // P1.5-A: Strict boolean validation WITHOUT stripping quotes.
+    // `"false"` and `'true'` are quoted strings, not booleans.
+    // Only unquoted `true`/`false` (case-insensitive) are accepted.
+    if (valueRaw.startsWith('"') || valueRaw.startsWith("'")) {
+      return { kind: "invalid", reason: `quoted value: ${valueRaw}` };
     }
 
     // P1.5: Strict boolean validation. Only `true`/`false` (case-insensitive)

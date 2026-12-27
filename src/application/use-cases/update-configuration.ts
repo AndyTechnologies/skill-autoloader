@@ -14,8 +14,11 @@ export class UpdateConfiguration {
     private readonly logger: LoggerPort,
   ) {}
 
-  async execute(config: unknown): Promise<void> {
-    await this.config.update(async () => config as AutoLoaderConfig);
+  async execute(config: AutoLoaderConfig): Promise<void> {
+    await this.config.update(() => ({
+      config,
+      result: undefined,
+    }));
     this.logger.info("configuration updated");
   }
 }

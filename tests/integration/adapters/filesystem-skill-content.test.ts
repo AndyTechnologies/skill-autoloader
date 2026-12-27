@@ -9,6 +9,7 @@ import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/fil
 import { LoadSkills } from "../../../src/application/use-cases/load-skills.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
 import type { PromptInjectorPort } from "../../../src/application/ports/prompt-injector.port.ts";
+import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
 import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
 
@@ -123,16 +124,30 @@ describe("FilesystemSkillContentReader", () => {
       },
       clear: async (_sections: any) => {},
     };
-    const useCase = new LoadSkills(catalog, reader, injector, logger, () =>
-      Promise.resolve({
-        showLoadNotifications: false,
-        softContextWarningCharacters: 50000,
-      }),
+    const interaction: InteractionPort = {
+      select: async () => null,
+      confirm: async () => false,
+      input: async () => null,
+      editor: async () => null,
+      notify: async () => {},
+    };
+
+    const useCase = new LoadSkills(
+      catalog,
+      reader,
+      injector,
+      logger,
+      () =>
+        Promise.resolve({
+          showLoadNotifications: false,
+        }),
+      interaction,
     );
     const loaded = await useCase.execute(
       {},
       [broken],
       (s) => `reason:${s.name}`,
+      interaction,
     );
     expect(loaded).toEqual([]);
     expect(injected).toEqual([]);

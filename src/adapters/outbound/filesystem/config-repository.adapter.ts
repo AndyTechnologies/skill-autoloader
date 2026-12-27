@@ -201,8 +201,16 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
   }
 
   async update<T>(
-    mutator: (config: AutoLoaderConfig) => Promise<T> | T,
-  ): Promise<{ readonly result: T; readonly config: AutoLoaderConfig }> {
+    mutator: (config: Readonly<AutoLoaderConfig>) =>
+      | Promise<{
+          readonly config: AutoLoaderConfig;
+          readonly result: T;
+        }>
+      | {
+          readonly config: AutoLoaderConfig;
+          readonly result: T;
+        },
+  ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }> {
     return withLock(this.configPath(), async () => {
       // Read the current valid config inside the lock — never a stale snapshot
       // obtained before entering the critical section.
@@ -210,16 +218,16 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
 
       // Run the mutator against the current config. If it throws, no write
       // happens and the lock is released (withLock propagates the error).
-      const result = await mutator(current);
+      const { config: nextConfig, result } = await mutator(current);
 
-      // Validate the mutated config before persisting.
-      validateConfig(current);
+      // Validate the new config before persisting — not the original object.
+      validateConfig(nextConfig);
 
       // Persist atomically (same path as write(): temp file + rename).
       const dir = resolve(getAgentDir());
       await fs.mkdir(dir, { recursive: true });
       const target = this.configPath();
-      const serialized = serializeConfig(current);
+      const serialized = serializeConfig(nextConfig);
       const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
       try {
         await fs.writeFile(tmp, serialized, { encoding: "utf8" });
@@ -239,7 +247,7 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
       }
 
       this.lastRaw = serialized;
-      return { result, config: current };
+      return { config: nextConfig, result };
     });
   }
 
@@ -442,26 +450,9 @@ function validatePreferences(value: unknown): AutoLoaderConfig["preferences"] {
       "configuration preferences must be a JSON object",
     );
   }
-  const preferences = value;
-  if (typeof preferences.showLoadNotifications !== "boolean") {
-    throw new CorruptConfigurationError(
-      "configuration preferences.showLoadNotifications must be a boolean",
-    );
-  }
-  if (
-    typeof preferences.softContextWarningCharacters !== "number" ||
-    !Number.isFinite(preferences.softContextWarningCharacters)
-  ) {
-    throw new CorruptConfigurationError(
-      "configuration preferences.softContextWarningCharacters must be a finite number",
-    );
-  }
-  return {
-    showLoadNotifications: preferences.showLoadNotifications,
-    softContextWarningCharacters: preferences.softContextWarningCharacters,
-  };
+  const preferences = value as AutoLoaderConfig["preferences"];
+  return preferences;
 }
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === "object" &&

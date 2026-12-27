@@ -32,7 +32,7 @@ export class ManageSkillPolicy {
     matchRule?: MatchRule,
     clearMatchRule?: boolean,
   ): Promise<void> {
-    await this.config.update(async (cfg) => {
+    await this.config.update((cfg) => {
       const key = `${identity.name}:${identity.scope}:${identity.source}`;
       const existing = cfg.skills[key];
 
@@ -63,6 +63,7 @@ export class ManageSkillPolicy {
           : {}),
       };
       cfg.skills[key] = next;
+      return { config: cfg, result: undefined };
     });
     this.logger.info(
       `policy updated for ${identity.name}:${identity.scope}:${identity.source}: ${policy}`,
@@ -85,7 +86,7 @@ export class ManageSkillPolicy {
     matchRule?: MatchRule,
     clearMatchRule?: boolean,
   ): Promise<void> {
-    await this.config.update(async (cfg) => {
+    await this.config.update((cfg) => {
       const key = `${identity.name}:${identity.scope}:${identity.source}`;
       const existing = cfg.skills[key];
 
@@ -114,6 +115,7 @@ export class ManageSkillPolicy {
           : {}),
       };
       cfg.skills[key] = next;
+      return { config: cfg, result: undefined };
     });
     this.logger.info(
       `match rule updated for ${identity.name}:${identity.scope}:${identity.source}`,

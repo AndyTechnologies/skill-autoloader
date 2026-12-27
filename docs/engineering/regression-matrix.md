@@ -15,7 +15,8 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 | **R3**        | Trust / contexto         | Lifecycle intercalado            | No contaminación de project trust              | `tests/unit/application/lifecycle-handler.test.ts` (S02)                     | ✅ Resuelto    |
 | **R4**        | Preferences              | Flujo runtime                    | Efecto observable (showLoadNotifications)      | `tests/unit/application/lifecycle-handler.test.ts` (R4)                      | ✅ Resuelto    |
 | **P2.1**      | Prompt adapter           | LoadSkills                       | `effectivePolicy` exacta en prompt             | `tests/integration/adapters/system-prompt-adapter.test.ts`                   | ✅ Resuelto    |
-| **P2.6**      | Directorios de skills    | Registry real                    | Descubrimiento de cada root soportado          | `tests/integration/adapters/gentle-shell-registry.test.ts` (P2.6)            | ✅ Resuelto    |
+| **P2.6**      | Directorios de skills    | Registry real                    | Descubrimiento de cada root soportado          | `tests/integration/adapters/gentle-shell-registry.test.ts` (P2.6-01 a P2.6-04)              | ✅ Resuelto    |
+| **C1**        | Type guard de inventario | Container + SkillCatalogPort     | Validación runtime de inventario externo de Pi | `tests/unit/application/skill-catalog-port.test.ts` (C1)                                  | ✅ Resuelto    |
 | **Contracts** | Validadores              | Fronteras externas               | Input inválido rechazado                       | `tests/unit/domain/match-rule.test.ts`, contract tests                       | ✅ Documentado |
 
 ## 2. Cobertura por defecto
@@ -125,6 +126,16 @@ Esta matriz vincula cada defecto identificado con su causa raíz, código de pro
 | P2.6-01 | `userSkillDirs()`       | Incluye `.gemini/skills`, `.gemini/config/skills`, `.gemini/antigravity/*/skills`, `.codex/skills`; sin duplicados |
 | R2-02   | `CODEX_HOME` env var    | Se añade a `userSkillDirs()`                                                                                       |
 | P2.6-03 | Skills en project roots | Descubrimiento incluido                                                                                            |
+| P2.6-04 | Skills en user roots reales | Descubrimiento verificado con filesystem real en `.gemini/skills` y `.claude/skills`                           |
+
+### C1 — Type guard de inventario externo de Pi
+
+| Test ID | Caso                                | Resultado esperado                                           |
+| ------- | ----------------------------------- | ------------------------------------------------------------ |
+| C1-01   | Skill válido de Pi inventory        | `isPiInventorySkill()` returns `true`                        |
+| C1-02   | Skill con campo faltante (`name`)   | `isPiInventorySkill()` returns `false`                       |
+| C1-03   | Skill con `identity` inválido       | `isPiInventorySkill()` returns `false`                       |
+| C1-04   | Array mixto (válidos e inválidos)   | `filter(isPiInventorySkill)` retorna solo válidos            |
 
 ## 3. Criterios de aceptación globales
 

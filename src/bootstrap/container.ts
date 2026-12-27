@@ -12,6 +12,7 @@ import type { LoggerPort } from "../application/ports/logger.port.ts";
 import type { Skill } from "../domain/entities/skill.ts";
 import { skillIdToString } from "../domain/value-objects/skill-id.ts";
 import type { PiInventorySkill } from "../application/ports/skill-catalog.port.ts";
+import { isPiInventorySkill } from "../application/ports/skill-catalog.port.ts";
 import { PiSkillInventoryAdapter } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
 import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/registry.adapter.ts";
 import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
@@ -194,7 +195,7 @@ export class Container {
           readonly skills?: readonly unknown[];
         } | null;
         const piSkills = Array.isArray(rawOptions?.skills)
-          ? (rawOptions.skills as readonly PiInventorySkill[])
+          ? (rawOptions.skills as readonly unknown[]).filter(isPiInventorySkill)
           : [];
 
         // R1/R3: pass piSkills and project trust per-invocation — no shared state.

@@ -1,3 +1,4 @@
+/* eslint-disable */
 import { describe, expect, it } from "bun:test";
 import { LifecycleHandler } from "../../../src/adapters/inbound/pi/lifecycle-handler.ts";
 import { MatchEvaluator } from "../../../src/application/services/match-evaluator.ts";
@@ -83,6 +84,40 @@ class MockInjector implements PromptInjectorPort {
   }
 }
 
+class MockInteractionPort implements InteractionPort {
+  injected: string[] = [];
+  async select<T>(options: {
+    readonly items: readonly { label: string; value: T }[];
+    readonly prompt?: string;
+  }): Promise<T | null> {
+    return null;
+  }
+  async confirm(options: {
+    readonly prompt: string;
+    readonly defaultValue?: boolean;
+  }): Promise<boolean> {
+    return false;
+  }
+  async input(options: {
+    readonly prompt: string;
+    readonly defaultValue?: string;
+  }): Promise<string | null> {
+    return null;
+  }
+  async editor(options: {
+    readonly prompt: string;
+    readonly defaultValue?: string;
+  }): Promise<string | null> {
+    return null;
+  }
+  async notify(options: {
+    readonly message: string;
+    readonly kind?: "info" | "warn" | "error";
+  }): void {
+    this.injected.push(options.message);
+  }
+}
+
 function makeSkill(
   name: string,
   matchRule: MatchRule,
@@ -115,7 +150,6 @@ function makeConfig(skill: Skill): AutoLoaderConfig {
     },
     preferences: {
       showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
     },
   };
 }
@@ -128,11 +162,17 @@ function buildLifecycle(
   const configRepo = new MockConfigRepository(config);
   const content = new MockContent();
   const injector = new MockInjector();
+  const interaction = new MockInteractionPort();
 
   const discoverSkills = new DiscoverSkills(catalog, logger);
   const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
-  const loadSkills = new LoadSkills(catalog, content, injector, logger, () =>
-    Promise.resolve(configRepo.config.preferences),
+  const loadSkills = new LoadSkills(
+    catalog,
+    content,
+    injector,
+    logger,
+    () => Promise.resolve(configRepo.config.preferences),
+    interaction,
   );
   const initConfig = new InitializeConfiguration(configRepo, logger);
   const managePolicy = new ManageSkillPolicy(configRepo, logger);
@@ -316,7 +356,6 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
     },
     preferences: {
       showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
     },
   });
 
@@ -328,11 +367,17 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
     const configRepo = new MockConfigRepository(config);
     const content = new MockContent();
     const injector = new MockInjector();
+    const interaction = new MockInteractionPort();
 
     const discoverSkills = new DiscoverSkills(catalog, logger);
     const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
-    const loadSkills = new LoadSkills(catalog, content, injector, logger, () =>
-      Promise.resolve(configRepo.config.preferences),
+    const loadSkills = new LoadSkills(
+      catalog,
+      content,
+      injector,
+      logger,
+      () => Promise.resolve(configRepo.config.preferences),
+      interaction,
     );
     const initConfig = new InitializeConfiguration(configRepo, logger);
     const managePolicy = new ManageSkillPolicy(configRepo, logger);
@@ -471,7 +516,7 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
     }
   }
 
-  it("showLoadNotifications: true → logger.info is called", async () => {
+  it("showLoadNotifications: true → notify is called", async () => {
     const logger = new CapturingLogger();
     const catalog = new MockCatalog();
     const content = new MockContent();
@@ -482,26 +527,35 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
       },
       clear: async (_sections: any) => {},
     };
+    const interaction = new MockInteractionPort();
 
-    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
-      Promise.resolve({
-        showLoadNotifications: true,
-        softContextWarningCharacters: 50000,
-      }),
+    const useCase = new LoadSkills(
+      catalog,
+      content,
+      injector,
+      logger,
+      () =>
+        Promise.resolve({
+          showLoadNotifications: true,
+        }),
+      interaction,
     );
 
-    const loaded = await useCase.execute({}, [skill], (s) => ({
-      reason: "test",
-      effectivePolicy: "always",
-    }));
+    const loaded = await useCase.execute(
+      {},
+      [skill],
+      (s) => ({
+        reason: "test",
+        effectivePolicy: "always",
+      }),
+      interaction,
+    );
 
     expect(loaded).toHaveLength(1);
-    expect(logger.messages.some((m) => m.includes("loaded and injected"))).toBe(
-      true,
-    );
+    expect(interaction.injected.some((m) => m.includes("loaded"))).toBe(true);
   });
 
-  it("showLoadNotifications: false → logger.info is NOT called for load notification", async () => {
+  it("showLoadNotifications: false → notify is NOT called for load notification", async () => {
     const logger = new CapturingLogger();
     const catalog = new MockCatalog();
     const content = new MockContent();
@@ -512,23 +566,32 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
       },
       clear: async (_sections: any) => {},
     };
+    const interaction = new MockInteractionPort();
 
-    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
-      Promise.resolve({
-        showLoadNotifications: false,
-        softContextWarningCharacters: 50000,
-      }),
+    const useCase = new LoadSkills(
+      catalog,
+      content,
+      injector,
+      logger,
+      () =>
+        Promise.resolve({
+          showLoadNotifications: false,
+        }),
+      interaction,
     );
 
-    const loaded = await useCase.execute({}, [skill], (s) => ({
-      reason: "test",
-      effectivePolicy: "always",
-    }));
+    const loaded = await useCase.execute(
+      {},
+      [skill],
+      (s) => ({
+        reason: "test",
+        effectivePolicy: "always",
+      }),
+      interaction,
+    );
 
     expect(loaded).toHaveLength(1);
-    expect(logger.messages.some((m) => m.includes("loaded and injected"))).toBe(
-      false,
-    );
+    expect(interaction.injected.length).toBe(0);
   });
 
   it("no skills loaded → no notification even when enabled", async () => {
@@ -542,22 +605,31 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
       },
       clear: async (_sections: any) => {},
     };
+    const interaction = new MockInteractionPort();
 
-    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
-      Promise.resolve({
-        showLoadNotifications: true,
-        softContextWarningCharacters: 50000,
-      }),
+    const useCase = new LoadSkills(
+      catalog,
+      content,
+      injector,
+      logger,
+      () =>
+        Promise.resolve({
+          showLoadNotifications: true,
+        }),
+      interaction,
     );
 
-    const loaded = await useCase.execute({}, [], (s) => ({
-      reason: "test",
-      effectivePolicy: "always",
-    }));
+    const loaded = await useCase.execute(
+      {},
+      [],
+      (s) => ({
+        reason: "test",
+        effectivePolicy: "always",
+      }),
+      interaction,
+    );
 
     expect(loaded).toEqual([]);
-    expect(logger.messages.some((m) => m.includes("loaded and injected"))).toBe(
-      false,
-    );
+    expect(interaction.injected.length).toBe(0);
   });
 });

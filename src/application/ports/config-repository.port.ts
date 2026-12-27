@@ -30,7 +30,6 @@ export interface AutoLoaderConfig {
   readonly skills: Record<string, SkillConfig>;
   readonly preferences: {
     readonly showLoadNotifications: boolean;
-    readonly softContextWarningCharacters: number;
   };
 }
 
@@ -54,17 +53,29 @@ export interface ConfigRepositoryPort {
    * Atomically read-modify-write the configuration within a per-path lock.
    *
    * The mutator receives the current valid config (never a stale snapshot
-   * obtained before entering the critical section) and returns the next
-   * config. The whole operation is serialized per config path across all
-   * instances of the repository, so two concurrent `update()` calls cannot
-   * lose each other's changes.
+   * obtained before entering the critical section) as read-only input and
+   * returns the next configuration together with an optional result. The
+   * configuration object returned by the mutator is the one that gets
+   * validated and persisted — the object passed in must not be mutated.
+   *
+   * The whole operation is serialized per config path across all instances
+   * of the repository, so two concurrent `update()` calls cannot lose each
+   * other's changes.
    *
    * If the mutator throws, the lock is still released and no partial write
    * is persisted.
    */
   update<T>(
-    mutator: (config: AutoLoaderConfig) => Promise<T> | T,
-  ): Promise<{ readonly result: T; readonly config: AutoLoaderConfig }>;
+    mutator: (config: Readonly<AutoLoaderConfig>) =>
+      | Promise<{
+          readonly config: AutoLoaderConfig;
+          readonly result: T;
+        }>
+      | {
+          readonly config: AutoLoaderConfig;
+          readonly result: T;
+        },
+  ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }>;
   /**
    * Atomically persist `defaultConfig` only when no config file exists yet.
    * Returns `{ created: true }` if written, `{ created: false }` if a config

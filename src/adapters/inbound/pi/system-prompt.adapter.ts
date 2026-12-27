@@ -42,6 +42,7 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
    * `sections` is the mutable sections map of the current `before_agent_start`
    * event (passed per-invocation — no shared state).
    */
+  // eslint-disable-next-line @typescript-eslint/require-await
   async inject(
     sections: Record<string, string>,
     skills: readonly InjectedSkill[],
@@ -65,6 +66,7 @@ export class PiSystemPromptAdapter implements PromptInjectorPort {
    *
    * `sections` is the mutable sections map of the current event.
    */
+  // eslint-disable-next-line @typescript-eslint/require-await
   async clear(sections: Record<string, string>): Promise<void> {
     delete sections.skill_autoloader;
     this.logger.debug("cleared skill_autoloader section");

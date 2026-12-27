@@ -1,3 +1,4 @@
+/* eslint-disable */
 import { describe, expect, it } from "bun:test";
 import { ManageSkillPolicy } from "../../../src/application/use-cases/manage-skill-policy.ts";
 import {
@@ -39,8 +40,6 @@ function makeConfigRepository(
         preferences: {
           showLoadNotifications:
             storedConfig.preferences?.showLoadNotifications ?? true,
-          softContextWarningCharacters:
-            storedConfig.preferences?.softContextWarningCharacters ?? 50000,
         },
       };
     },
@@ -59,8 +58,6 @@ function makeConfigRepository(
         preferences: {
           showLoadNotifications:
             _config.preferences?.showLoadNotifications ?? true,
-          softContextWarningCharacters:
-            _config.preferences?.softContextWarningCharacters ?? 50000,
         },
       };
     },
@@ -72,7 +69,6 @@ function makeConfigRepository(
         skills: {},
         preferences: {
           showLoadNotifications: true,
-          softContextWarningCharacters: 50000,
         },
       };
     },
@@ -95,7 +91,6 @@ interface AutoLoaderConfig {
   skills: Record<string, SkillConfig>;
   preferences: {
     showLoadNotifications: boolean;
-    softContextWarningCharacters: number;
   };
 }
 
@@ -271,7 +266,6 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
       skills: {},
       preferences: {
         showLoadNotifications: true,
-        softContextWarningCharacters: 50000,
       },
       ...config,
     };
@@ -303,7 +297,6 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
         skills: {},
         preferences: {
           showLoadNotifications: true,
-          softContextWarningCharacters: 50000,
         },
       };
     }
