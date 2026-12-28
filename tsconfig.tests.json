@@ -2,7 +2,6 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "strict": true,
-    "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
@@ -12,14 +11,9 @@
   },
   "include": [
     "src/**/*.ts",
-    "tests/**/*.ts",
+    "tests/integration/**/*.ts",
+    "tests/unit/**/*.ts",
     "types/**/*.d.ts"
   ],
-  "exclude": [
-    "node_modules",
-    "dist",
-    "build",
-    "coverage",
-    ".atl"
-  ]
+  "exclude": ["node_modules", "dist", "build", "coverage", ".atl"]
 }

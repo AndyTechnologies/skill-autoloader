@@ -21,7 +21,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/filesystem/skill-content.adapter.ts";
 import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
 import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
-import type { ActivationPolicy } from "../../../src/domain/value-objects/activation-policy.ts"
+import type { ActivationPolicy } from "../../../src/domain/value-objects/activation-policy.ts";
 
 const logger: LoggerPort = {
   debug: () => {},
@@ -638,7 +638,8 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
     const logger = new CapturingLogger();
 
     // Real skill backed by a real SKILL.md on the filesystem
-    const skillDir = "/home/andy/Proyectos/skill-autoloader/.worktrees/skill-autoloader-remediation/tests/fixtures/skills/rust-development";
+    const skillDir =
+      "/home/andy/Proyectos/skill-autoloader/.worktrees/skill-autoloader-remediation/tests/fixtures/skills/rust-development";
     const realSkill: Skill = {
       identity: { name: "rust-development", scope: "user", source: "pi" },
       name: "rust-development",

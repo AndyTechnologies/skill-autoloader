@@ -56,7 +56,7 @@
     "format:check": "bun fmt --check",
     "check:boundaries": "bun run scripts/check-boundaries.ts",
     "package:check": "node scripts/package-check.mjs",
-    "check": "bun run format:check && bun run typecheck && bun run lint && bun run check:boundaries && bun test && bun run package:check",
+    "check": "bun run format:check && bun run typecheck && bun run typecheck:tsc && bun run typecheck:tests && bun run lint && bun run check:boundaries && bun test && bun run package:check",
     "check:parallel": "bun run --parallel format:check typecheck lint check:boundaries test package:check",
     "security:audit": "bun audit",
     "deps:dedupe:check": "bun dedupe --check",

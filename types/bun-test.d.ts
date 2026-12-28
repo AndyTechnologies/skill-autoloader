@@ -1,6 +1,8 @@
 declare module "bun:test" {
   interface Assertion {
     not: Assertion;
+    get rejects(): Assertion;
+    get resolves(): Assertion;
     toBe(expected: unknown): void;
     toEqual(expected: unknown): void;
     toStrictEqual(expected: unknown): void;

@@ -1,9 +1,7 @@
-/* eslint-disable */
 // Mocks with intentional `any` to simulate port adapters without typing every field.
 
 import { describe, expect, it } from "bun:test";
 import { dirname, join, resolve, sep } from "node:path";
-import { realpathSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -21,23 +19,16 @@ import {
   userSkillDirs,
 } from "../../../src/adapters/outbound/gentle-shell/registry.adapter.ts";
 import { PiSkillInventoryAdapter } from "../../../src/adapters/outbound/pi/skill-inventory.adapter.ts";
+import { CompositeSkillCatalog } from "../../../src/application/services/composite-catalog.ts";
 import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
 import { ResolveSkills } from "../../../src/application/use-cases/resolve-skills.ts";
-import type {
-  ResolvedSkill,
-  Skill,
-  SkillCatalogPort,
-  PiInventorySkill,
-} from "../../../src/application/ports/skill-catalog.port.ts";
+import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
+import type { Skill } from "../../../src/domain/entities/skill.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
-import type {
-  AutoLoaderConfig,
-  SkillConfig,
-} from "../../../src/application/ports/config-repository.port.ts";
 import type { ActivationPolicy } from "../../../src/domain/value-objects/activation-policy.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../../src/domain/value-objects/activation-policy.ts";
 import { initialAutoLoaderConfig } from "../../../src/domain/value-objects/autoloader-config.ts";
-import { skillIdToString } from "../../../src/domain/value-objects/skill-id.ts";
+import type { SkillConfig } from "../../../src/application/ports/config-repository.port.ts";
 
 const logger: LoggerPort = {
   debug: () => {},
@@ -79,15 +70,6 @@ async function writeSkillFile(
   await writeFile(join(iso, "skills", name, "SKILL.md"), body, "utf8");
 }
 
-function skillRows(names: string[]): string {
-  return names
-    .map(
-      (name) =>
-        `| \`${name}\` | ${name} | user | {{ROOT}}/skills/${name}/SKILL.md |`,
-    )
-    .join("\n");
-}
-
 describe("GentleShellRegistryAdapter", () => {
   it("parses the registry table into gentle-shell skills", async () => {
     const iso = await setupIso(REGISTRY_TABLE);
@@ -100,7 +82,7 @@ describe("GentleShellRegistryAdapter", () => {
         recursive: true,
       });
 
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       // P1.4: with a trusted project, scope: user skills under project roots
       // are effectively project-scoped and allowed. project-scoped skill is
@@ -135,7 +117,7 @@ describe("GentleShellRegistryAdapter", () => {
   it("continues with an empty list when the registry is missing", async () => {
     const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-no-registry-"));
     try {
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       expect(await adapter.discover()).toEqual([]);
     } finally {
       await rm(iso, { recursive: true, force: true });
@@ -147,14 +129,14 @@ describe("GentleShellRegistryAdapter", () => {
     try {
       await writeSkillFile(iso, "project-scoped", "# project");
 
-      const untrusted = new GentleShellRegistryAdapter(logger, iso);
+      const untrusted = GentleShellRegistryAdapter.create(logger, iso);
       expect(
         (await untrusted.discover(undefined, undefined, () => false)).map(
           (s) => s.name,
         ),
       ).not.toContain("project-scoped");
 
-      const trusted = new GentleShellRegistryAdapter(logger, iso);
+      const trusted = GentleShellRegistryAdapter.create(logger, iso);
       expect((await trusted.discover()).map((s) => s.name)).toContain(
         "project-scoped",
       );
@@ -180,7 +162,7 @@ describe("GentleShellRegistryAdapter", () => {
       await writeSkillFile(iso, "bypass-scope", "# user scope skill");
       await writeSkillFile(iso, "trusted-project", "# project skill");
 
-      const untrusted = new GentleShellRegistryAdapter(logger, iso);
+      const untrusted = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await untrusted.discover(
         undefined,
         undefined,
@@ -191,7 +173,7 @@ describe("GentleShellRegistryAdapter", () => {
       expect(skills.map((s) => s.name)).not.toContain("bypass-scope");
 
       // trusted-project has scope=project and project is trusted → should be allowed
-      const trusted = new GentleShellRegistryAdapter(logger, iso);
+      const trusted = GentleShellRegistryAdapter.create(logger, iso);
       const trustedSkills = await trusted.discover();
       expect(trustedSkills.map((s) => s.name)).toContain("trusted-project");
     } finally {
@@ -208,13 +190,13 @@ describe("GentleShellRegistryAdapter", () => {
         join(iso, ".atl", "skill-registry.md"),
         `| Skill | Trigger / description | Scope | Path |
 | --- | --- | --- | --- |
-| \`bad-scope\*| Has invalid scope | unknown | ${iso}/skills/bad-scope/SKILL.md |
+| \`bad-scope*| Has invalid scope | unknown | ${iso}/skills/bad-scope/SKILL.md |
 `,
         "utf8",
       );
       await writeSkillFile(iso, "bad-scope", "# bad scope");
 
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       // Unknown scope should be rejected
       expect(skills.map((s) => s.name)).not.toContain("bad-scope");
@@ -236,10 +218,10 @@ describe("GentleShellRegistryAdapter", () => {
       // P1.4: with an untrusted project, scope: user skills under project roots
       // are effectively project-scoped and blocked. Use trusted project for
       // deduplication test.
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills).toHaveLength(1);
-      expect(skills[0].name).toBe("dup-name");
+      expect(skills[0]!.name).toBe("dup-name");
     } finally {
       await rm(iso, { recursive: true, force: true });
     }
@@ -261,7 +243,7 @@ describe("GentleShellRegistryAdapter", () => {
       await symlink(secret, join(iso, "skills", "evil-link", "SKILL.md"));
       // P1.4: use trusted project so that scope:user skills under project roots
       // are allowed (the test focuses on symlink rejection, not trust).
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills.map((s) => s.name)).not.toContain("evil-link");
       expect(skills.map((s) => s.name).sort()).toEqual([
@@ -284,7 +266,7 @@ describe("GentleShellRegistryAdapter", () => {
       await writeSkillFile(iso, "rust-development", "# rust");
       // P1.4: use trusted project so that scope:user skills under project roots
       // are allowed (the test focuses on path validation, not trust).
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills.map((s) => s.name)).toEqual(["rust-development"]);
       // stat follows symlinks; a broken symlink is not a regular file either
@@ -302,7 +284,7 @@ describe("GentleShellRegistryAdapter", () => {
     try {
       const registryPath = join(iso, ".atl", "skill-registry.md");
       const before = await readFile(registryPath);
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       await adapter.discover();
       const after = await readFile(registryPath);
       expect(after).toEqual(before);
@@ -389,7 +371,7 @@ describe("GentleShellRegistryAdapter", () => {
 
         // P1.4: use trusted project so that scope:user skills under project roots
         // are allowed (the test focuses on table parsing, not trust).
-        const adapter = new GentleShellRegistryAdapter(logger, iso);
+        const adapter = GentleShellRegistryAdapter.create(logger, iso);
         const skills = await adapter.discover();
         expect(skills.map((s) => s.name).sort()).toEqual([
           "empty-description",
@@ -418,7 +400,7 @@ describe("GentleShellRegistryAdapter", () => {
       await writeSkillFile(iso, "Project-scope", "# project caps");
 
       // Trusted project so project-scoped skills would otherwise be allowed
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
 
       // Only valid-scope (user) and Project-scope (normalized to project) should pass
@@ -457,10 +439,10 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-true",
         "---\ndisable-model-invocation: true\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills).toHaveLength(1);
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F02: false -> disabled (does NOT block auto-invocation)", async () => {
@@ -470,28 +452,28 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-false",
         "---\ndisable-model-invocation: false\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills).toHaveLength(1);
-      expect(skills[0].disableModelInvocation).toBe(false);
+      expect(skills[0]!.disableModelInvocation).toBe(false);
     });
 
     it("F03: property absent -> absent (default policy applies)", async () => {
       const iso = await setupIso(makeTable([registryRow("skill-absent")]));
       await setupWithSkill(iso, "skill-absent", "---\nname: test\n---\n");
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills).toHaveLength(1);
-      expect(skills[0].disableModelInvocation).toBe(false);
+      expect(skills[0]!.disableModelInvocation).toBe(false);
     });
 
     it("F04: file without frontmatter -> absent", async () => {
       const iso = await setupIso(makeTable([registryRow("skill-nofm")]));
       await setupWithSkill(iso, "skill-nofm", "", "# just content");
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
       expect(skills).toHaveLength(1);
-      expect(skills[0].disableModelInvocation).toBe(false);
+      expect(skills[0]!.disableModelInvocation).toBe(false);
     });
 
     it("F05: LF delimiters parsed correctly", async () => {
@@ -501,9 +483,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-lf",
         "---\ndisable-model-invocation: true\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F06: CRLF delimiters -> same result as LF", async () => {
@@ -513,9 +495,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-crlf",
         "---\r\ndisable-model-invocation: true\r\n---\r\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F07: BOM + valid frontmatter -> correct result", async () => {
@@ -523,9 +505,9 @@ describe("GentleShellRegistryAdapter", () => {
       const skillContent =
         "\ufeff---\ndisable-model-invocation: false\n---\n# skill";
       await setupWithSkill(iso, "skill-bom", skillContent);
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(false);
+      expect(skills[0]!.disableModelInvocation).toBe(false);
     });
 
     it("F09: no closing delimiter -> invalid (blocks auto-invocation)", async () => {
@@ -535,9 +517,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-unclosed",
         "---\ndisable-model-invocation: true\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F10: empty value -> invalid", async () => {
@@ -547,9 +529,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-empty",
         "---\ndisable-model-invocation:\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F11: value 1 -> invalid", async () => {
@@ -559,9 +541,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-val1",
         "---\ndisable-model-invocation: 1\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F12: value 0 -> invalid", async () => {
@@ -571,9 +553,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-val0",
         "---\ndisable-model-invocation: 0\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F13: value null -> invalid", async () => {
@@ -583,9 +565,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-null",
         "---\ndisable-model-invocation: null\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F14: value 42 -> invalid", async () => {
@@ -595,9 +577,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-val42",
         "---\ndisable-model-invocation: 42\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it('F15: quoted "true" -> invalid', async () => {
@@ -607,9 +589,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-quoted",
         '---\ndisable-model-invocation: "true"\n---\n',
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F17: duplicate key -> invalid", async () => {
@@ -619,9 +601,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-dup",
         "---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F19: full-line comment -> parsed correctly", async () => {
@@ -631,9 +613,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-comment",
         "---\n# this is a comment\ndisable-model-invocation: true\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F20: inline comment after boolean -> parsed correctly", async () => {
@@ -643,9 +625,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-inline",
         "---\ndisable-model-invocation: true # this is enabled\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F21: # inside quoted value -> not treated as comment", async () => {
@@ -655,9 +637,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-hash",
         '---\ndisable-model-invocation: "true # not a comment"\n---\n',
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
 
     it("F22: other key with true -> does not affect disable-model-invocation", async () => {
@@ -667,9 +649,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-other",
         "---\nother-key: true\ndisable-model-invocation: false\n---\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(false);
+      expect(skills[0]!.disableModelInvocation).toBe(false);
     });
 
     it("F23: key outside frontmatter -> not interpreted", async () => {
@@ -679,9 +661,9 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-outside",
         "---\nname: test\n---\ndisable-model-invocation: true\n",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(false);
+      expect(skills[0]!.disableModelInvocation).toBe(false);
     });
 
     it("F28: general parsing error -> invalid", async () => {
@@ -691,42 +673,119 @@ describe("GentleShellRegistryAdapter", () => {
         "skill-err",
         "---\ndisable-model-invocation: true",
       );
-      const adapter = new GentleShellRegistryAdapter(logger, iso);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso);
       const skills = await adapter.discover();
-      expect(skills[0].disableModelInvocation).toBe(true);
+      expect(skills[0]!.disableModelInvocation).toBe(true);
     });
   });
 
   const ROOT_MATRIX: readonly {
     readonly id: string;
     readonly label: string;
-    readonly homeSegments: readonly string[];
+    readonly homeSegments?: readonly string[];
     readonly codexHomeSegments?: readonly string[];
     readonly codexFallback?: boolean;
   }[] = [
-    { id: "P26-13", label: ".agents/skills", homeSegments: [".agents", "skills"] },
-    { id: "P26-14", label: ".config/opencode/skills", homeSegments: [".config", "opencode", "skills"] },
-    { id: "P26-15", label: ".claude/skills", homeSegments: [".claude", "skills"] },
-    { id: "P26-16", label: ".pi/agent/skills", homeSegments: [".pi", "agent", "skills"] },
-    { id: "P26-17", label: ".config/agents/skills", homeSegments: [".config", "agents", "skills"] },
-    { id: "P26-18", label: ".kimi-code/skills", homeSegments: [".kimi-code", "skills"] },
+    {
+      id: "P26-13",
+      label: ".agents/skills",
+      homeSegments: [".agents", "skills"],
+    },
+    {
+      id: "P26-14",
+      label: ".config/opencode/skills",
+      homeSegments: [".config", "opencode", "skills"],
+    },
+    {
+      id: "P26-15",
+      label: ".claude/skills",
+      homeSegments: [".claude", "skills"],
+    },
+    {
+      id: "P26-16",
+      label: ".pi/agent/skills",
+      homeSegments: [".pi", "agent", "skills"],
+    },
+    {
+      id: "P26-17",
+      label: ".config/agents/skills",
+      homeSegments: [".config", "agents", "skills"],
+    },
+    {
+      id: "P26-18",
+      label: ".kimi-code/skills",
+      homeSegments: [".kimi-code", "skills"],
+    },
     { id: "P26-19", label: ".kimi/skills", homeSegments: [".kimi", "skills"] },
-    { id: "P26-20", label: ".config/kilo/skills", homeSegments: [".config", "kilo", "skills"] },
-    { id: "P26-21", label: ".gemini/skills", homeSegments: [".gemini", "skills"] },
-    { id: "P26-22", label: ".gemini/config/skills", homeSegments: [".gemini", "config", "skills"] },
-    { id: "P26-23", label: ".gemini/antigravity/skills", homeSegments: [".gemini", "antigravity", "skills"] },
-    { id: "P26-24", label: ".gemini/antigravity-desktop/skills", homeSegments: [".gemini", "antigravity-desktop", "skills"] },
-    { id: "P26-25", label: ".gemini/antigravity-cli/skills", homeSegments: [".gemini", "antigravity-cli", "skills"] },
-    { id: "P26-26", label: ".cursor/skills", homeSegments: [".cursor", "skills"] },
-    { id: "P26-27", label: ".copilot/skills", homeSegments: [".copilot", "skills"] },
-    { id: "P26-28", label: ".codeium/windsurf/skills", homeSegments: [".codeium", "windsurf", "skills"] },
+    {
+      id: "P26-20",
+      label: ".config/kilo/skills",
+      homeSegments: [".config", "kilo", "skills"],
+    },
+    {
+      id: "P26-21",
+      label: ".gemini/skills",
+      homeSegments: [".gemini", "skills"],
+    },
+    {
+      id: "P26-22",
+      label: ".gemini/config/skills",
+      homeSegments: [".gemini", "config", "skills"],
+    },
+    {
+      id: "P26-23",
+      label: ".gemini/antigravity/skills",
+      homeSegments: [".gemini", "antigravity", "skills"],
+    },
+    {
+      id: "P26-24",
+      label: ".gemini/antigravity-desktop/skills",
+      homeSegments: [".gemini", "antigravity-desktop", "skills"],
+    },
+    {
+      id: "P26-25",
+      label: ".gemini/antigravity-cli/skills",
+      homeSegments: [".gemini", "antigravity-cli", "skills"],
+    },
+    {
+      id: "P26-26",
+      label: ".cursor/skills",
+      homeSegments: [".cursor", "skills"],
+    },
+    {
+      id: "P26-27",
+      label: ".copilot/skills",
+      homeSegments: [".copilot", "skills"],
+    },
+    {
+      id: "P26-28",
+      label: ".codeium/windsurf/skills",
+      homeSegments: [".codeium", "windsurf", "skills"],
+    },
     { id: "P26-29", label: ".qwen/skills", homeSegments: [".qwen", "skills"] },
     { id: "P26-30", label: ".kiro/skills", homeSegments: [".kiro", "skills"] },
-    { id: "P26-31", label: ".openclaw/skills", homeSegments: [".openclaw", "skills"] },
-    { id: "P26-32", label: ".hermes/skills", homeSegments: [".hermes", "skills"] },
+    {
+      id: "P26-31",
+      label: ".openclaw/skills",
+      homeSegments: [".openclaw", "skills"],
+    },
+    {
+      id: "P26-32",
+      label: ".hermes/skills",
+      homeSegments: [".hermes", "skills"],
+    },
     { id: "P26-33", label: ".trae/skills", homeSegments: [".trae", "skills"] },
-    { id: "P26-34", label: ".codex/skills (fallback)", homeSegments: [".codex", "skills"], codexFallback: true },
-    { id: "P26-35", label: "CODEX_HOME/skills (override)", codexHomeSegments: ["skills"] },
+    {
+      id: "P26-34",
+      label: ".codex/skills (fallback)",
+      homeSegments: [".codex", "skills"],
+      codexFallback: true,
+    },
+    {
+      id: "P26-35",
+      label: "CODEX_HOME/skills (override)",
+      codexHomeSegments: ["skills"],
+    },
   ];
 
   async function discoverRealSkill(params: {
@@ -743,13 +802,15 @@ describe("GentleShellRegistryAdapter", () => {
       "utf8",
     );
     try {
-      const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
-      return await adapter.discover(
-        undefined,
-        undefined,
+      const adapter = GentleShellRegistryAdapter.create(
+        logger,
+        iso,
         () => true,
-        { home: params.home, codexHome: params.codexHome },
       );
+      return await adapter.discover(undefined, undefined, () => true, {
+        home: params.home,
+        codexHome: params.codexHome,
+      });
     } finally {
       await rm(iso, { recursive: true, force: true });
     }
@@ -818,17 +879,20 @@ describe("GentleShellRegistryAdapter", () => {
       );
       await writeSkillFile(iso2, "project-skill", "# project skill");
 
-      const adapter = new GentleShellRegistryAdapter(logger, iso2);
+      const adapter = GentleShellRegistryAdapter.create(logger, iso2);
       const skills = await adapter.discover();
       expect(skills.map((s) => s.name)).toContain("project-skill");
 
       await rm(iso2, { recursive: true, force: true });
     });
 
-    it.each(ROOT_MATRIX)(
-      "$id: descubre skill real en $label (discover con { home, codexHome })",
-      async (row) => {
-        const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+    for (const row of ROOT_MATRIX) {
+      it(`${row.id}: descubre skill real en ${row.label} (discover con { home, codexHome })`, async () => {
+        const previousCodexHome = process.env.CODEX_HOME;
+        delete process.env.CODEX_HOME;
+        const tempHome = await mkdtemp(
+          join(tmpdir(), "skill-autoloader-home-"),
+        );
         let tempCodexHome: string | undefined;
         try {
           let skillMdPath: string;
@@ -847,7 +911,7 @@ describe("GentleShellRegistryAdapter", () => {
           } else {
             skillMdPath = join(
               tempHome,
-              ...row.homeSegments,
+              ...(row.homeSegments ?? []),
               "skill-matrix",
               "SKILL.md",
             );
@@ -863,21 +927,25 @@ describe("GentleShellRegistryAdapter", () => {
           });
           expect(skills.map((s) => s.name)).toContain("skill-matrix");
         } finally {
+          process.env.CODEX_HOME = previousCodexHome;
           await rm(tempHome, { recursive: true, force: true });
           if (tempCodexHome) {
             await rm(tempCodexHome, { recursive: true, force: true });
           }
         }
-      },
-    );
+      });
+    }
 
     it("P26-06: .codex/skills fallback cuando CODEX_HOME no está definido", async () => {
       const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const previousCodexHome = process.env.CODEX_HOME;
+      delete process.env.CODEX_HOME;
       try {
         // CODEX_HOME está sin definir: ~/.codex/skills bajo home es el fallback.
         const dirs = userSkillDirs({ home: tempHome, codexHome: undefined });
         expect(dirs).toContain(join(tempHome, ".codex", "skills"));
       } finally {
+        process.env.CODEX_HOME = previousCodexHome;
         await rm(tempHome, { recursive: true, force: true });
       }
     });
@@ -900,7 +968,11 @@ describe("GentleShellRegistryAdapter", () => {
           "utf8",
         );
 
-        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const adapter = GentleShellRegistryAdapter.create(
+          logger,
+          iso,
+          () => true,
+        );
         const skills = await adapter.discover(
           undefined,
           undefined,
@@ -928,7 +1000,11 @@ describe("GentleShellRegistryAdapter", () => {
           "utf8",
         );
 
-        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const adapter = GentleShellRegistryAdapter.create(
+          logger,
+          iso,
+          () => true,
+        );
         const skills = await adapter.discover(
           undefined,
           undefined,
@@ -943,24 +1019,56 @@ describe("GentleShellRegistryAdapter", () => {
       }
     });
 
-    it("P26-10: skill duplicada entre raíces se deduplica", async () => {
+    it("P26-10: skill duplicada entre dos raíces físicas distintas se deduplica", async () => {
       const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
-      const skillDir = join(tempHome, ".gemini", "skills", "dup-skill");
+      const geminiSkillDir = join(
+        tempHome,
+        ".gemini",
+        "skills",
+        "duplicate-skill",
+      );
+      const claudeSkillDir = join(
+        tempHome,
+        ".claude",
+        "skills",
+        "duplicate-skill",
+      );
       try {
-        await mkdir(skillDir, { recursive: true });
-        await writeFile(join(skillDir, "SKILL.md"), "# dup skill", "utf8");
+        // Same logical skill in two different physical roots
+        await mkdir(geminiSkillDir, { recursive: true });
+        await mkdir(claudeSkillDir, { recursive: true });
+        await writeFile(
+          join(geminiSkillDir, "SKILL.md"),
+          "# duplicate skill in gemini",
+          "utf8",
+        );
+        await writeFile(
+          join(claudeSkillDir, "SKILL.md"),
+          "# duplicate skill in claude",
+          "utf8",
+        );
 
         const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
         await mkdir(join(iso, ".atl"), { recursive: true });
         await writeFile(
           join(iso, ".atl", "skill-registry.md"),
           "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
-            `| \`dup-skill\` | dup skill | user | ${join(skillDir, "SKILL.md")} |\n` +
-            `| \`dup-skill\` | dup skill | user | ${join(skillDir, "SKILL.md")} |\n`,
+            `| \`duplicate-skill\` | dup skill | user | ${join(
+              geminiSkillDir,
+              "SKILL.md",
+            )} |\n` +
+            `| \`duplicate-skill\` | dup skill | user | ${join(
+              claudeSkillDir,
+              "SKILL.md",
+            )} |\n`,
           "utf8",
         );
 
-        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const adapter = GentleShellRegistryAdapter.create(
+          logger,
+          iso,
+          () => true,
+        );
         const skills = await adapter.discover(
           undefined,
           undefined,
@@ -968,7 +1076,12 @@ describe("GentleShellRegistryAdapter", () => {
           { home: tempHome },
         );
         const names = skills.map((s) => s.name);
-        expect(names.filter((n) => n === "dup-skill")).toHaveLength(1);
+        expect(names.filter((n) => n === "duplicate-skill")).toHaveLength(1);
+
+        // Canonical path should be deterministic (first one wins)
+        const found = skills.find((s) => s.name === "duplicate-skill");
+        expect(found).toBeDefined();
+        expect(found!.skillMdPath).toBe(join(geminiSkillDir, "SKILL.md"));
 
         await rm(iso, { recursive: true, force: true });
       } finally {
@@ -982,7 +1095,11 @@ describe("GentleShellRegistryAdapter", () => {
       const skillDir = join(tempHome, ".gemini", "skills", "link-skill");
       try {
         await mkdir(outsideDir, { recursive: true });
-        await writeFile(join(outsideDir, "SKILL.md"), "# outside skill", "utf8");
+        await writeFile(
+          join(outsideDir, "SKILL.md"),
+          "# outside skill",
+          "utf8",
+        );
 
         await mkdir(skillDir, { recursive: true });
         await symlink(join(outsideDir, "SKILL.md"), join(skillDir, "SKILL.md"));
@@ -996,7 +1113,11 @@ describe("GentleShellRegistryAdapter", () => {
           "utf8",
         );
 
-        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
+        const adapter = GentleShellRegistryAdapter.create(
+          logger,
+          iso,
+          () => true,
+        );
         const skills = await adapter.discover(
           undefined,
           undefined,
@@ -1012,39 +1133,93 @@ describe("GentleShellRegistryAdapter", () => {
       }
     });
 
-    it("P26-12: múltiples raíces de usuario con distinto scope", async () => {
+    it("P26-12: múltiples raíces de usuario con distinto scope y reglas de confianza", async () => {
       const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
-      const projectDir = join(tempHome, ".gemini", "skills", "proj-skill");
-      const userDir = join(tempHome, ".claude", "skills", "user-skill");
+      const projectDir = await mkdtemp(
+        join(tmpdir(), "skill-autoloader-project-"),
+      );
       try {
-        await mkdir(projectDir, { recursive: true });
-        await writeFile(join(projectDir, "SKILL.md"), "# project skill", "utf8");
-        await mkdir(userDir, { recursive: true });
-        await writeFile(join(userDir, "SKILL.md"), "# user skill", "utf8");
-
-        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
-        await mkdir(join(iso, ".atl"), { recursive: true });
+        // Project skill under project root
+        const projectSkillDir = join(projectDir, "skills", "proj-skill");
+        await mkdir(projectSkillDir, { recursive: true });
         await writeFile(
-          join(iso, ".atl", "skill-registry.md"),
+          join(projectSkillDir, "SKILL.md"),
+          "# project skill",
+          "utf8",
+        );
+        await mkdir(join(projectDir, ".atl"), { recursive: true });
+        await writeFile(
+          join(projectDir, ".atl", "skill-registry.md"),
           "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
-            `| \`proj-skill\` | project skill | project | ${join(projectDir, "SKILL.md")} |\n` +
-            `| \`user-skill\` | user skill | user | ${join(userDir, "SKILL.md")} |\n`,
+            `| \`proj-skill\` | project skill | user | ${join(
+              projectSkillDir,
+              "SKILL.md",
+            )} |\n`,
           "utf8",
         );
 
-        const adapter = new GentleShellRegistryAdapter(logger, iso, () => true);
-        const skills = await adapter.discover(
-          undefined,
+        // User skill under user root
+        const userSkillDir = join(tempHome, ".agents", "skills", "user-skill");
+        await mkdir(userSkillDir, { recursive: true });
+        await writeFile(join(userSkillDir, "SKILL.md"), "# user skill", "utf8");
+
+        // Registry in the project dir (read by the adapter via cwd=projectDir),
+        // referencing both skills with absolute paths.
+        await mkdir(join(projectDir, ".atl"), { recursive: true });
+        await writeFile(
+          join(projectDir, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            `| \`proj-skill\` | project skill | project | ${join(
+              projectSkillDir,
+              "SKILL.md",
+            )} |\n` +
+            `| \`user-skill\` | user skill | user | ${join(
+              userSkillDir,
+              "SKILL.md",
+            )} |\n`,
+          "utf8",
+        );
+
+        const adapter = GentleShellRegistryAdapter.create(
+          logger,
+          projectDir,
+          () => true,
+        );
+
+        // Trusted project: project skill loads (classified project by canonical location)
+        const trustedSkills = await adapter.discover(
+          projectDir,
           undefined,
           () => true,
           { home: tempHome },
         );
-        const names = skills.map((s) => s.name).sort();
-        expect(names).toEqual(["proj-skill", "user-skill"]);
+        const trustedNames = trustedSkills.map((s) => s.name).sort();
+        expect(trustedNames).toEqual(["proj-skill", "user-skill"]);
 
-        await rm(iso, { recursive: true, force: true });
+        // Verify scope classification: proj-skill is project by canonical location
+        const projSkill = trustedSkills.find((s) => s.name === "proj-skill");
+        expect(projSkill).toBeDefined();
+        expect(projSkill!.identity.scope).toBe("project");
+
+        // Verify scope classification: user-skill is user by canonical location
+        const userSkill = trustedSkills.find((s) => s.name === "user-skill");
+        expect(userSkill).toBeDefined();
+        expect(userSkill!.identity.scope).toBe("user");
+
+        // Untrusted project: project skill does NOT load (trust gate), user skill still loads
+        const untrustedSkills = await adapter.discover(
+          projectDir,
+          undefined,
+          () => false,
+          { home: tempHome },
+        );
+        const untrustedNames = untrustedSkills.map((s) => s.name).sort();
+        expect(untrustedNames).toEqual(["user-skill"]);
+
+        await rm(projectDir, { recursive: true, force: true });
       } finally {
         await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+        await rm(projectDir, { recursive: true, force: true }).catch(() => {});
       }
     });
   });
@@ -1057,62 +1232,6 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     warn: () => {},
     error: () => {},
   };
-
-  /**
-   * Composite catalog muy ligero que replica la composición real de
-   * `bootstrap/container.ts`: Pi Skill Inventory (autoritativa) primero y
-   * Gentle Shell Registry después, deduplicando por identidad y por ruta
-   * canónica. Usa adaptadores reales, sin mocks.
-   */
-  function buildCompositeCatalog(
-    logger: LoggerPort,
-    cwd: string,
-    home: string,
-  ): SkillCatalogPort {
-    const pi = new PiSkillInventoryAdapter(logger);
-    const registry = GentleShellRegistryAdapter.create(logger, cwd);
-
-    return {
-      async discover(
-        cwdArg?: string,
-        piSkills?: readonly PiInventorySkill[],
-        isProjectTrusted?: () => boolean,
-      ): Promise<readonly Skill[]> {
-        const effectiveCwd = cwdArg ?? cwd;
-        const piSkillsList = await pi.discover(effectiveCwd, piSkills ?? []);
-        const registrySkills = await registry.discover(
-          effectiveCwd,
-          undefined,
-          isProjectTrusted,
-          { home },
-        );
-        const byIdentity = new Map<string, Skill>();
-        const seenPaths = new Set<string>();
-        const add = (skill: Skill): void => {
-          const identityKey = skillIdToString(skill.identity);
-          if (byIdentity.has(identityKey)) {
-            return; // Pi inventory gana en colisiones de identidad.
-          }
-          let canonical: string | null = null;
-          try {
-            canonical = realpathSync(skill.skillMdPath);
-          } catch {
-            canonical = null;
-          }
-          if (canonical !== null && seenPaths.has(canonical)) {
-            return; // Ruta canónica duplicada.
-          }
-          byIdentity.set(identityKey, skill);
-          if (canonical !== null) {
-            seenPaths.add(canonical);
-          }
-        };
-        for (const skill of piSkillsList) add(skill);
-        for (const skill of registrySkills) add(skill);
-        return [...byIdentity.values()];
-      },
-    };
-  }
 
   /**
    * Ejecuta la cadena real para una sola fila de la matriz DMI y devuelve la
@@ -1134,7 +1253,9 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     readonly skills: Record<string, SkillConfig>;
   }): Promise<ResolvedSkill | undefined> {
     const skillDir = await mkdtemp(join(tmpdir(), "skill-autoloader-dmi-"));
-    const configDir = await mkdtemp(join(tmpdir(), "skill-autoloader-dmi-config-"));
+    const configDir = await mkdtemp(
+      join(tmpdir(), "skill-autoloader-dmi-config-"),
+    );
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = configDir;
     try {
@@ -1168,7 +1289,11 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
         },
         null,
       );
-      const catalog = buildCompositeCatalog(logger, skillDir, skillDir);
+      const catalog = new CompositeSkillCatalog(
+        new PiSkillInventoryAdapter(logger),
+        GentleShellRegistryAdapter.create(logger, skillDir),
+        logger,
+      );
       const useCase = new ResolveSkills(catalog, configRepository, logger);
       const resolved = await useCase.execute(
         DEFAULT_ACTIVATION_POLICY,
@@ -1276,7 +1401,8 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     await expectDmiRow({
       id: "DMI-04",
       name: "dmi-04",
-      frontmatter: "disable-model-invocation: true\ndisable-model-invocation: false",
+      frontmatter:
+        "disable-model-invocation: true\ndisable-model-invocation: false",
       unreadable: false,
       defaultPolicy: "always",
       skills: {},
@@ -1290,7 +1416,8 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     await expectDmiRow({
       id: "DMI-05",
       name: "dmi-05",
-      frontmatter: "disable-model-invocation: false\ndisable-model-invocation: true",
+      frontmatter:
+        "disable-model-invocation: false\ndisable-model-invocation: true",
       unreadable: false,
       defaultPolicy: "always",
       skills: {},
@@ -1304,7 +1431,8 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     await expectDmiRow({
       id: "DMI-06",
       name: "dmi-06",
-      frontmatter: "disable-model-invocation: true\ndisable-model-invocation: true\ndisable-model-invocation: false",
+      frontmatter:
+        "disable-model-invocation: true\ndisable-model-invocation: true\ndisable-model-invocation: false",
       unreadable: false,
       defaultPolicy: "always",
       skills: {},
@@ -1318,7 +1446,8 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     await expectDmiRow({
       id: "DMI-07",
       name: "dmi-07",
-      frontmatter: "disable-model-invocation: true\ndisable-model-invocation: false",
+      frontmatter:
+        "disable-model-invocation: true\ndisable-model-invocation: false",
       unreadable: false,
       defaultPolicy: "match",
       skills: {},
@@ -1332,7 +1461,7 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     await expectDmiRow({
       id: "DMI-08",
       name: "dmi-08",
-      frontmatter: 'disable-model-invocation: null',
+      frontmatter: "disable-model-invocation: null",
       unreadable: false,
       defaultPolicy: "optional",
       skills: {},
@@ -1370,7 +1499,7 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     });
   });
 
-  it("DMI-11: valor entrecomillado `\"true\"` + defaultPolicy always → disabled", async () => {
+  it('DMI-11: valor entrecomillado `"true"` + defaultPolicy always → disabled', async () => {
     await expectDmiRow({
       id: "DMI-11",
       name: "dmi-11",
@@ -1412,5 +1541,3 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
     });
   });
 });
-
-/* eslint-enable */

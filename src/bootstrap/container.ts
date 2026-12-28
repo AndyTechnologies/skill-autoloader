@@ -9,10 +9,6 @@ import { realpathSync } from "node:fs";
 
 import type { InteractionPort } from "../application/ports/interaction.port.ts";
 import type { LoggerPort } from "../application/ports/logger.port.ts";
-import type { Skill } from "../domain/entities/skill.ts";
-import { skillIdToString } from "../domain/value-objects/skill-id.ts";
-import type { PiInventorySkill } from "../application/ports/skill-catalog.port.ts";
-import { isPiInventorySkill } from "../application/ports/skill-catalog.port.ts";
 import { PiSkillInventoryAdapter } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
 import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/registry.adapter.ts";
 import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
@@ -28,6 +24,8 @@ import { ManageSkillPolicy } from "../application/use-cases/manage-skill-policy.
 import { InitializeConfiguration } from "../application/use-cases/initialize-configuration.ts";
 import { GetDiagnostics } from "../application/use-cases/get-diagnostics.ts";
 import { MatchEvaluator } from "../application/services/match-evaluator.ts";
+import { CompositeSkillCatalog } from "../application/services/composite-catalog.ts";
+import { isPiInventorySkill } from "../application/ports/skill-catalog.port.ts";
 
 /**
  * ConsoleLogger — minimal `LoggerPort` backed by console (no Pi dependency).
@@ -47,69 +45,6 @@ class ConsoleLogger implements LoggerPort {
 
   error(message: string, ...args: unknown[]): void {
     console.error(`[skill-autoloader] ${message}`, ...args);
-  }
-}
-
-/**
- * `CompositeSkillCatalog` lives here (composition concern) so the application
- * layer stays free of concrete infrastructure (S3). Merges the Pi inventory
- * (authoritative) with the Gentle Shell registry (complementary): Pi entries
- * win on identity collisions; registry entries sharing a canonical path with
- * an already-known skill are dropped (deduplicate by identity + path, S5).
- */
-class CompositeSkillCatalog {
-  constructor(
-    private readonly pi: PiSkillInventoryAdapter,
-    private readonly registry: GentleShellRegistryAdapter,
-    private readonly logger: LoggerPort,
-  ) {}
-
-  async discover(
-    cwd?: string,
-    piSkills?: readonly PiInventorySkill[],
-    isProjectTrusted?: () => boolean,
-  ): Promise<readonly Skill[]> {
-    const piSkillsList = await this.pi.discover(cwd, piSkills);
-    const registrySkills = await this.registry.discover(
-      cwd,
-      undefined,
-      isProjectTrusted,
-    );
-
-    const byIdentity = new Map<string, Skill>();
-    const seenPaths = new Set<string>();
-
-    const add = (skill: Skill): void => {
-      const identityKey = skillIdToString(skill.identity);
-      if (byIdentity.has(identityKey)) {
-        return; // Pi inventory has priority on identity collisions.
-      }
-      const canonical = canonicalPath(skill.skillMdPath);
-      if (canonical !== null && seenPaths.has(canonical)) {
-        return; // Duplicate canonical path.
-      }
-      byIdentity.set(identityKey, skill);
-      if (canonical !== null) {
-        seenPaths.add(canonical);
-      }
-    };
-
-    for (const skill of piSkillsList) add(skill);
-    for (const skill of registrySkills) add(skill);
-
-    const result = [...byIdentity.values()];
-    this.logger.debug(
-      `composite catalog: ${result.length} skill(s) (${piSkillsList.length} pi, ${registrySkills.length} registry)`,
-    );
-    return result;
-  }
-}
-
-function canonicalPath(skillMdPath: string): string | null {
-  try {
-    return realpathSync(skillMdPath);
-  } catch {
-    return null;
   }
 }
 
@@ -136,7 +71,12 @@ export class Container {
 
     const piInventory = new PiSkillInventoryAdapter(logger);
     const registry = GentleShellRegistryAdapter.create(logger, "");
-    const catalog = new CompositeSkillCatalog(piInventory, registry, logger);
+    const catalog = new CompositeSkillCatalog(
+      piInventory,
+      registry,
+      logger,
+      realpathSync,
+    );
     const contentReader = new FilesystemSkillContentReader();
     const injector = new PiSystemPromptAdapter(logger);
 
