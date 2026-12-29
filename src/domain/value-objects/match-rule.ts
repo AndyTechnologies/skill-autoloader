@@ -81,6 +81,7 @@ function _isNonEmptyStringArray(value: unknown): value is readonly string[] {
 /**
  * Validate a match rule value. Throws `CorruptConfigurationError` when the
  * rule is malformed:
+ * - `null` is rejected explicitly.
  * - `mode` must be `"any"` or `"all"` (required).
  * - `promptTerms`, `extensions`, `pathGlobs` must be arrays of strings
  *   (required, not optional/undefined). Empty arrays are allowed per
@@ -92,6 +93,9 @@ function _isNonEmptyStringArray(value: unknown): value is readonly string[] {
  * can silently reach the MatchEvaluator (P1.2).
  */
 export function validateMatchRule(value: unknown): asserts value is MatchRule {
+  if (value === null) {
+    throw new CorruptConfigurationError("matchRule must not be null");
+  }
   if (!isPlainObject(value)) {
     throw new CorruptConfigurationError("matchRule must be a JSON object");
   }
@@ -125,4 +129,39 @@ export function validateMatchRule(value: unknown): asserts value is MatchRule {
       "matchRule must have at least one condition in promptTerms, extensions or pathGlobs",
     );
   }
+}
+
+/**
+ * DisableModelInvocation — discriminated result of parsing the
+ * `disable-model-invocation` frontmatter key in a SKILL.md file.
+ *
+ * The distinction matters for fail-safe behavior: `enabled` and `invalid`
+ * both block automatic invocation (fail-closed: an invalid, ambiguous or
+ * unreadable value must never silently enable it); `disabled` and `absent`
+ * do not block it, so the configured/default policy applies instead.
+ */
+export type DisableModelInvocation =
+  | { readonly kind: "enabled" } // explicit `true`
+  | { readonly kind: "disabled" } // explicit `false`
+  | { readonly kind: "absent" } // property not present
+  | { readonly kind: "invalid"; readonly reason: string }; // malformed/invalid/error
+
+/**
+ * Política de bloqueo de auto-invocación por `disable-model-invocation`.
+ *
+ * Devuelve `true` cuando la auto-invocación debe bloquearse:
+ *   - `enabled`: el skill declara explícitamente `disable-model-invocation: true`.
+ *   - `invalid`: valor malformado, duplicado, entrecomillado o error de lectura —
+ *     fail-closed: nunca se habilita la auto-invocación en silencio.
+ *
+ * Devuelve `false` cuando no hay restricción explícita:
+ *   - `disabled`: el skill declara explícitamente `false`.
+ *   - `absent`: la propiedad no está presente; aplicar la política configurada.
+ */
+export function shouldBlockAutoInvocation(
+  dmi: DisableModelInvocation,
+): dmi is
+  | { readonly kind: "enabled" }
+  | { readonly kind: "invalid"; readonly reason: string } {
+  return dmi.kind === "enabled" || dmi.kind === "invalid";
 }

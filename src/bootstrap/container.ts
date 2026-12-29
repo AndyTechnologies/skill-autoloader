@@ -9,13 +9,11 @@ import { realpathSync } from "node:fs";
 
 import type { InteractionPort } from "../application/ports/interaction.port.ts";
 import type { LoggerPort } from "../application/ports/logger.port.ts";
-import type { Skill } from "../domain/entities/skill.ts";
-import { skillIdToString } from "../domain/value-objects/skill-id.ts";
-import type { PiInventorySkill } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
 import { PiSkillInventoryAdapter } from "../adapters/outbound/pi/skill-inventory.adapter.ts";
 import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/registry.adapter.ts";
 import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
 import { FilesystemSkillContentReader } from "../adapters/outbound/filesystem/skill-content.adapter.ts";
+import type { SkillContentPort } from "../application/ports/skill-content.port.ts";
 import { PiSystemPromptAdapter } from "../adapters/inbound/pi/system-prompt.adapter.ts";
 import { PiUiAdapter } from "../adapters/inbound/pi/ui-adapter.ts";
 import { CommandHandler } from "../adapters/inbound/pi/command-handler.ts";
@@ -27,6 +25,8 @@ import { ManageSkillPolicy } from "../application/use-cases/manage-skill-policy.
 import { InitializeConfiguration } from "../application/use-cases/initialize-configuration.ts";
 import { GetDiagnostics } from "../application/use-cases/get-diagnostics.ts";
 import { MatchEvaluator } from "../application/services/match-evaluator.ts";
+import { CompositeSkillCatalog } from "../adapters/outbound/composite-skill-catalog.adapter.ts";
+import { isPiInventorySkill } from "../application/ports/skill-catalog.port.ts";
 
 /**
  * ConsoleLogger — minimal `LoggerPort` backed by console (no Pi dependency).
@@ -50,61 +50,6 @@ class ConsoleLogger implements LoggerPort {
 }
 
 /**
- * `CompositeSkillCatalog` lives here (composition concern) so the application
- * layer stays free of concrete infrastructure (S3). Merges the Pi inventory
- * (authoritative) with the Gentle Shell registry (complementary): Pi entries
- * win on identity collisions; registry entries sharing a canonical path with
- * an already-known skill are dropped (deduplicate by identity + path, S5).
- */
-class CompositeSkillCatalog {
-  constructor(
-    private readonly pi: PiSkillInventoryAdapter,
-    private readonly registry: GentleShellRegistryAdapter,
-    private readonly logger: LoggerPort,
-  ) {}
-
-  async discover(cwd?: string): Promise<readonly Skill[]> {
-    const piSkills = await this.pi.discover(cwd);
-    const registrySkills = await this.registry.discover(cwd);
-
-    const byIdentity = new Map<string, Skill>();
-    const seenPaths = new Set<string>();
-
-    const add = (skill: Skill): void => {
-      const identityKey = skillIdToString(skill.identity);
-      if (byIdentity.has(identityKey)) {
-        return; // Pi inventory has priority on identity collisions.
-      }
-      const canonical = canonicalPath(skill.skillMdPath);
-      if (canonical !== null && seenPaths.has(canonical)) {
-        return; // Duplicate canonical path.
-      }
-      byIdentity.set(identityKey, skill);
-      if (canonical !== null) {
-        seenPaths.add(canonical);
-      }
-    };
-
-    for (const skill of piSkills) add(skill);
-    for (const skill of registrySkills) add(skill);
-
-    const result = [...byIdentity.values()];
-    this.logger.debug(
-      `composite catalog: ${result.length} skill(s) (${piSkills.length} pi, ${registrySkills.length} registry)`,
-    );
-    return result;
-  }
-}
-
-function canonicalPath(skillMdPath: string): string | null {
-  try {
-    return realpathSync(skillMdPath);
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Container — explicit composition root (S11/S14).
  *
  * Builds: Pi Extension Adapter -> Application Use Cases -> Domain Services ->
@@ -115,54 +60,113 @@ function canonicalPath(skillMdPath: string): string | null {
  * no watchers, servers, processes or timers, so there are no resources to
  * close. Loadable in plain Pi without gentle-shell.
  */
+
+/**
+ * CompositionOverrides — optional test-only overrides for the composition
+ * factory. Production code does not pass any overrides.
+ */
+export interface CompositionOverrides {
+  readonly contentReader?: SkillContentPort;
+}
+
+/**
+ * createComposition — shared composition factory used by Container and tests.
+ *
+ * Builds: Pi Extension Adapter -> Application Use Cases -> Domain Services ->
+ * Ports -> Adapters. Constructor injection only; no DI container.
+ *
+ * Both production Container and tests use exactly this factory, guaranteeing
+ * identical composition. Tests may inject a decorated SkillContentPort to
+ * control internal interleaving in concurrent session scenarios.
+ */
+export function createComposition(
+  pi: ExtensionAPI,
+  overrides: CompositionOverrides = {},
+): {
+  readonly lifecycle: LifecycleHandler;
+  readonly configRepository: FilesystemConfigRepository;
+  readonly discoverSkills: DiscoverSkills;
+  readonly resolveSkills: ResolveSkills;
+  readonly loadSkills: LoadSkills;
+  readonly manageSkillPolicy: ManageSkillPolicy;
+  readonly commandHandler: CommandHandler;
+  readonly getDiagnostics: GetDiagnostics;
+  readonly logger: LoggerPort;
+} {
+  const logger = new ConsoleLogger();
+  const configRepository = new FilesystemConfigRepository();
+  const createInteraction = (ctx: ExtensionContext): InteractionPort =>
+    new PiUiAdapter(ctx.ui);
+  const matchEvaluator = new MatchEvaluator();
+
+  const piInventory = new PiSkillInventoryAdapter(logger);
+  const registry = GentleShellRegistryAdapter.create(logger, "");
+  const catalog = new CompositeSkillCatalog(
+    piInventory,
+    registry,
+    logger,
+    realpathSync,
+  );
+  const contentReader =
+    overrides.contentReader ?? new FilesystemSkillContentReader();
+  const injector = new PiSystemPromptAdapter(logger);
+
+  const discoverSkills = new DiscoverSkills(catalog, logger);
+  const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
+  const loadSkills = new LoadSkills(
+    catalog,
+    contentReader,
+    injector,
+    logger,
+    async () => (await configRepository.read()).preferences,
+  );
+  const manageSkillPolicy = new ManageSkillPolicy(configRepository, logger);
+  const initializeConfiguration = new InitializeConfiguration(
+    configRepository,
+    logger,
+  );
+  const getDiagnostics = new GetDiagnostics(configRepository, logger);
+  const commandHandler = new CommandHandler();
+
+  const lifecycle = new LifecycleHandler(
+    initializeConfiguration,
+    discoverSkills,
+    resolveSkills,
+    loadSkills,
+    manageSkillPolicy,
+    injector,
+    createInteraction,
+    matchEvaluator,
+    configRepository,
+    logger,
+  );
+
+  return {
+    lifecycle,
+    configRepository,
+    discoverSkills,
+    resolveSkills,
+    loadSkills,
+    manageSkillPolicy,
+    commandHandler,
+    getDiagnostics,
+    logger,
+  };
+}
+
 export class Container {
   constructor(private readonly pi: ExtensionAPI) {}
 
   build(): void {
-    const logger = new ConsoleLogger();
-    const configRepository = new FilesystemConfigRepository();
-    const createInteraction = (ctx: ExtensionContext): InteractionPort =>
-      new PiUiAdapter(ctx.ui);
-    const matchEvaluator = new MatchEvaluator();
-
-    // Shared project-trust box: captured at `session_start` and read by the
-    // Gentle Shell registry adapter when discovering project-scoped skills.
-    const projectTrust = { trusted: false };
-
-    const piInventory = new PiSkillInventoryAdapter(logger);
-    const registry = new GentleShellRegistryAdapter(
-      logger,
-      () => projectTrust.trusted,
-      "",
-    );
-    const catalog = new CompositeSkillCatalog(piInventory, registry, logger);
-    const contentReader = new FilesystemSkillContentReader();
-    const injector = new PiSystemPromptAdapter(logger);
-
-    const discoverSkills = new DiscoverSkills(catalog, logger);
-    const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
-    const loadSkills = new LoadSkills(catalog, contentReader, injector, logger);
-    const manageSkillPolicy = new ManageSkillPolicy(configRepository, logger);
-    const initializeConfiguration = new InitializeConfiguration(
+    const {
+      lifecycle,
       configRepository,
-      logger,
-    );
-    const getDiagnostics = new GetDiagnostics(configRepository, logger);
-    const commandHandler = new CommandHandler();
-
-    const lifecycle = new LifecycleHandler(
-      projectTrust,
-      initializeConfiguration,
       discoverSkills,
       resolveSkills,
-      loadSkills,
-      manageSkillPolicy,
-      injector,
-      createInteraction,
-      matchEvaluator,
-      configRepository,
+      commandHandler,
+      getDiagnostics,
       logger,
-    );
+    } = createComposition(this.pi);
 
     this.pi.on(
       "session_start",
@@ -189,14 +193,13 @@ export class Container {
           readonly skills?: readonly unknown[];
         } | null;
         const piSkills = Array.isArray(rawOptions?.skills)
-          ? (rawOptions.skills as readonly PiInventorySkill[])
+          ? (rawOptions.skills as readonly unknown[]).filter(isPiInventorySkill)
           : [];
-        piInventory.setPiSkills(piSkills);
 
-        // Hand the real Pi context (contextFiles, skills, cwd) to the lifecycle
-        // handler so match-rule evaluation can use the actual request context
-        // instead of only the working directory (P1.1).
-        await lifecycle.handleBeforeAgentStart(event, ctx);
+        // R1/R3: pass piSkills and project trust per-invocation — no shared state.
+        await lifecycle.handleBeforeAgentStart(event, ctx, piSkills, () =>
+          ctx.isProjectTrusted(),
+        );
         return {};
       },
     );

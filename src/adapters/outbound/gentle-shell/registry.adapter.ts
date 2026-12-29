@@ -1,7 +1,10 @@
 import type { Skill } from "../../../domain/entities/skill.ts";
 import type { SkillCatalogPort } from "../../../application/ports/skill-catalog.port.ts";
+import type { PiInventorySkill } from "../../../application/ports/skill-catalog.port.ts";
 import type { LoggerPort } from "../../../application/ports/logger.port.ts";
 import { DEFAULT_ACTIVATION_POLICY } from "../../../domain/value-objects/activation-policy.ts";
+import type { DisableModelInvocation } from "../../../domain/value-objects/match-rule.ts";
+
 import { skillIdToString } from "../../../domain/value-objects/skill-id.ts";
 import { type DiscoveredSkill } from "../pi/skill-inventory.adapter.ts";
 import { promises as fs, type Stats } from "node:fs";
@@ -45,30 +48,55 @@ interface RegistryEntry {
  * User skill roots (S5f). Treated as an allowlist: only skills beneath these
  * directories (plus the project roots) may be loaded from the registry.
  */
-export function userSkillDirs(): string[] {
-  const home = homedir();
+export function userSkillDirs({
+  home,
+  codexHome,
+}: {
+  home?: string;
+  codexHome?: string | null;
+}): string[] {
+  const resolvedHome = home ?? homedir();
   const dirs: string[] = [
-    joinUserRoot(home, ".agents", "skills"),
-    joinUserRoot(home, ".config", "opencode", "skills"),
-    joinUserRoot(home, ".claude", "skills"),
-    joinUserRoot(home, ".pi", "agent", "skills"),
-    joinUserRoot(home, ".config", "agents", "skills"),
-    joinUserRoot(home, ".kimi-code", "skills"),
-    joinUserRoot(home, ".kimi", "skills"),
-    joinUserRoot(home, ".config", "kilo", "skills"),
-    joinUserRoot(home, ".gemini", "skills"),
-    joinUserRoot(home, ".cursor", "skills"),
-    joinUserRoot(home, ".copilot", "skills"),
-    joinUserRoot(home, ".codeium", "windsurf", "skills"),
-    joinUserRoot(home, ".qwen", "skills"),
-    joinUserRoot(home, ".kiro", "skills"),
-    joinUserRoot(home, ".openclaw", "skills"),
-    joinUserRoot(home, ".hermes", "skills"),
-    joinUserRoot(home, ".trae", "skills"),
+    joinUserRoot(resolvedHome, ".agents", "skills"),
+    joinUserRoot(resolvedHome, ".config", "opencode", "skills"),
+    joinUserRoot(resolvedHome, ".claude", "skills"),
+    joinUserRoot(resolvedHome, ".pi", "agent", "skills"),
+    joinUserRoot(resolvedHome, ".config", "agents", "skills"),
+    joinUserRoot(resolvedHome, ".kimi-code", "skills"),
+    joinUserRoot(resolvedHome, ".kimi", "skills"),
+    joinUserRoot(resolvedHome, ".config", "kilo", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "config", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "antigravity", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "antigravity-desktop", "skills"),
+    joinUserRoot(resolvedHome, ".gemini", "antigravity-cli", "skills"),
+    joinUserRoot(resolvedHome, ".cursor", "skills"),
+    joinUserRoot(resolvedHome, ".copilot", "skills"),
+    joinUserRoot(resolvedHome, ".codeium", "windsurf", "skills"),
+    joinUserRoot(resolvedHome, ".qwen", "skills"),
+    joinUserRoot(resolvedHome, ".kiro", "skills"),
+    joinUserRoot(resolvedHome, ".openclaw", "skills"),
+    joinUserRoot(resolvedHome, ".hermes", "skills"),
+    joinUserRoot(resolvedHome, ".trae", "skills"),
   ];
-  const codexHome = process.env.CODEX_HOME;
-  if (codexHome) {
-    dirs.push(resolve(codexHome, "skills"));
+  // `codexHome === undefined` → use process.env.CODEX_HOME, falling back to
+  // ~/.codex/skills when unset. `codexHome === null` → explicitly disabled:
+  // no CODEX_HOME/skills and no ~/.codex/skills fallback.
+  let effectiveCodexHome: string | undefined;
+  if (codexHome === undefined) {
+    effectiveCodexHome = process.env.CODEX_HOME;
+  } else if (codexHome !== null) {
+    effectiveCodexHome = codexHome;
+  }
+  if (effectiveCodexHome) {
+    dirs.push(resolve(effectiveCodexHome, "skills"));
+  } else if (codexHome === undefined) {
+    // Fallback: add .codex/skills under home when CODEX_HOME is not defined
+    const fallback = resolve(resolvedHome, ".codex", "skills");
+    // Avoid duplicate if already present
+    if (!dirs.includes(fallback)) {
+      dirs.push(fallback);
+    }
   }
   return dirs;
 }
@@ -78,14 +106,21 @@ function joinUserRoot(home: string, ...parts: string[]): string {
 }
 
 /**
- * All roots a registry skill may live under: project roots (relative to
- * `cwd`) plus user roots (S5f).
+ * Returns the project roots and user roots as separate collections.
+ * Project roots are relative to `cwd`; user roots are absolute user-home paths.
  */
-function allowedSkillRoots(cwd: string): string[] {
-  return [
-    ...PROJECT_SKILL_ROOTS.map((root) => resolve(cwd, root)),
-    ...userSkillDirs(),
-  ];
+function separateSkillRoots(
+  cwd: string,
+  { home, codexHome }: { home?: string; codexHome?: string | null },
+): {
+  projectRoots: string[];
+  userRoots: string[];
+} {
+  const projectRoots: string[] = PROJECT_SKILL_ROOTS.map((root) =>
+    resolve(cwd, root),
+  );
+  const userRoots: string[] = userSkillDirs({ home, codexHome });
+  return { projectRoots, userRoots };
 }
 
 /**
@@ -94,19 +129,36 @@ function allowedSkillRoots(cwd: string): string[] {
  * fall back to their unresolved form. Resolving roots makes the allowlist
  * comparison symmetric with canonical skill paths: on macOS, `fs.realpath()`
  * resolves `/var/folders` symlinks, so an unresolved root would no longer be
- * a prefix of a canonical skill path beneath it (S5f).
+ * a prefix of a canonical skill path beneath it (S5d/f).
  */
-async function resolvedSkillRoots(cwd: string): Promise<string[]> {
-  const roots = allowedSkillRoots(cwd);
-  const resolved: string[] = [];
-  for (const root of roots) {
+async function resolvedSkillRoots(
+  cwd: string,
+  { home, codexHome }: { home?: string; codexHome?: string | null },
+): Promise<{
+  projectRoots: string[];
+  userRoots: string[];
+}> {
+  const { projectRoots, userRoots } = separateSkillRoots(cwd, {
+    home,
+    codexHome,
+  });
+  const resolvedProject: string[] = [];
+  for (const root of projectRoots) {
     try {
-      resolved.push(await fs.realpath(root));
+      resolvedProject.push(await fs.realpath(root));
     } catch {
-      resolved.push(root);
+      resolvedProject.push(root);
     }
   }
-  return resolved;
+  const resolvedUser: string[] = [];
+  for (const root of userRoots) {
+    try {
+      resolvedUser.push(await fs.realpath(root));
+    } catch {
+      resolvedUser.push(root);
+    }
+  }
+  return { projectRoots: resolvedProject, userRoots: resolvedUser };
 }
 
 /**
@@ -124,8 +176,57 @@ function isWithinAllowedRoots(
   return roots.some((root) => child === root || child.startsWith(root + sep));
 }
 
+/**
+ * Determine the effective scope of a skill based on its canonical location.
+ * If the skill is under a project skill root, effectiveScope is "project".
+ * If the skill is under a user root only, effectiveScope is "user".
+ * Otherwise, effectiveScope falls back to the registry's declared scope.
+ */
+function determineEffectiveScope(
+  canonical: string,
+  projectRoots: readonly string[],
+  userRoots: readonly string[],
+  entryScope: string,
+): string {
+  // Check project roots first (takes precedence)
+  const underProject = projectRoots.some(
+    (root) => canonical === root || canonical.startsWith(root + sep),
+  );
+  if (underProject) {
+    return "project";
+  }
+  // Check user roots
+  const underUser = userRoots.some(
+    (root) => canonical === root || canonical.startsWith(root + sep),
+  );
+  if (underUser) {
+    return "user";
+  }
+  // Fall back to registry-declared scope
+  return entryScope;
+}
+
 const SEPARATOR_CELL = /^:?-+:?$/;
 const HEADER_NAME = "skill";
+
+/**
+ * Valid set of registry scopes. A registry entry's `scope` is informational;
+ * the effective scope is derived from canonical location (determineEffectiveScope),
+ * but unknown/malformed scopes are rejected explicitly.
+ */
+const VALID_SCOPES: readonly string[] = ["project", "user"];
+
+/**
+ * Validate and normalize a registry scope. Returns null for unknown or
+ * malformed scopes so the entry can be skipped explicitly.
+ */
+function validateScope(scope: string): string | null {
+  const normalized = scope.trim().toLowerCase();
+  if (!VALID_SCOPES.includes(normalized)) {
+    return null;
+  }
+  return normalized;
+}
 
 /**
  * Split a registry table row on `|`, but treat `\|` as an escaped pipe that
@@ -158,49 +259,216 @@ function stripWrappingBackticks(value: string): string {
 }
 
 /**
- * Convert forward separators to `path.sep` so stored `baseDir`/`skillMdPath`
- * match `join()`-based expectations on every OS. Registry declarations may
- * use forward slashes (the fixture does), which on Windows would diverge
- * from the backslashes `join()` produces.
+ * Normalize a path by converting forward separators to `path.sep`.
  */
 function normalizePath(p: string): string {
   return p.split("/").join(sep);
 }
 
 /**
- * Lee `disableModelInvocation` del frontmatter YAML de un SKILL.md (bloque
- * delimitado por `---`). Nunca falla: devuelve `false` cuando el archivo no
- * se puede leer, no tiene frontmatter o no define la clave.
+ * Read `disableModelInvocation` from the YAML frontmatter of a SKILL.md file.
+ * Never fails: returns `false` when the file cannot be read, has no frontmatter,
+ * or does not define the key. Handles CRLF, comments, spacing, and provides
+ * fail-safe defaults.
+ *
+ * Returns a tuple [value, isExplicit] where:
+ *   value is true/false/unknown
+ *   isExplicit indicates whether the value was explicitly set (true or false)
+ *   If only absent/undefined, isExplicit is false and value is "absent"
  */
-async function readDisableModelInvocation(
+
+/**
+ * Maximum bytes of the file to read for frontmatter extraction.
+ * Prevents reading entire large files when only the header is needed.
+ */
+const MAX_FRONTMATTER_BYTES = 64 * 1024; // 64KB
+
+/**
+ * Lee `disable-model-invocation` del frontmatter YAML de un SKILL.md.
+ *
+ * Retorna un resultado discriminado para que los consumidores puedan
+ * distinguir ausencia, valor inválido y error de lectura. Ningún error de
+ * parsing o lectura se convierte silenciosamente en `enabled` (lo que
+ * permitiría invocación automática de una skill que debería ser manual).
+ *
+ * Reglas (P1.5):
+ * - `enabled`: la invocación automática queda bloqueada.
+ * - `disabled`: no existe esa restricción explícita.
+ * - `absent`: aplicar la política predeterminada del proyecto.
+ * - `invalid`: bloquear la invocación automática. Nunca se convierte en
+ *   `absent` ni en `enabled`.
+ * - Error de lectura o frontmatter incompleto: `invalid`.
+ * - Claves duplicadas: `invalid`.
+ * - Valores no booleanos estrictos (`1`, `0`, `null`, `"true"`, etc.): `invalid`.
+ * - Comentarios al final de línea son válidos; `#` dentro de valores
+ *   entrecomillados no se trata como comentario.
+ */
+export async function readDisableModelInvocation(
   skillMdPath: string,
-): Promise<boolean> {
+): Promise<DisableModelInvocation> {
   let content: string;
+  let fileHandle: fs.FileHandle | null = null;
   try {
-    content = await fs.readFile(skillMdPath, "utf8");
+    // P2.7: Only read a bounded portion of the file for frontmatter
+    const stat = await fs.stat(skillMdPath);
+    const readBytes = Math.min(stat.size, MAX_FRONTMATTER_BYTES);
+    fileHandle = await fs.open(skillMdPath, "r");
+    const buf = Buffer.alloc(readBytes);
+    const { bytesRead } = await fileHandle.read(buf, 0, readBytes);
+    content = buf.slice(0, bytesRead).toString("utf8");
   } catch {
-    return false;
+    // P2.7: File cannot be read → fail-safe: treat as invalid (not enabled)
+    return { kind: "invalid", reason: "file read error" };
+  } finally {
+    if (fileHandle !== null) {
+      try {
+        await fileHandle.close();
+      } catch {
+        // Best-effort cleanup; the result is already determined.
+      }
+    }
   }
-  if (!content.startsWith("---\n")) {
-    return false;
+
+  // Normalize BOM if present
+  if (content.charCodeAt(0) === 0xfeff) {
+    content = content.slice(1);
   }
-  const end = content.indexOf("\n---", 4);
-  if (end === -1) {
-    return false;
+
+  // P1.5-C: The opening delimiter `---` must be at the very start of the file
+  // (after optional BOM). Markdown content before `---` means this is NOT
+  // frontmatter — it could be a horizontal rule or section divider.
+  const lines = content.split(/\r?\n/);
+  if (lines[0] !== "---") {
+    // No frontmatter at the start of the file → valid absence of metadata
+    return { kind: "absent" };
   }
-  const frontmatter = content.slice(4, end);
-  for (const line of frontmatter.split(/\r?\n/)) {
-    const separator = line.indexOf(":");
-    if (separator === -1) {
+
+  // Find closing delimiter — must be at line start after the opening one
+  let frontmatterEnd = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === "---") {
+      frontmatterEnd = i;
+      break;
+    }
+  }
+
+  if (frontmatterEnd === -1) {
+    // No closing delimiter → invalid frontmatter (not enabled)
+    return { kind: "invalid", reason: "unclosed frontmatter" };
+  }
+
+  const frontmatterLines = lines.slice(1, frontmatterEnd);
+
+  const seenKeys = new Set<string>();
+  let dmiValue: "enabled" | "disabled" | null = null;
+  let dmiInvalid = false;
+  let dmiDuplicate = false;
+
+  for (const line of frontmatterLines) {
+    // Skip empty lines
+    const trimmed = line.trim();
+    if (trimmed === "") {
       continue;
     }
-    const key = line.slice(0, separator).trim();
+
+    // Parse key: value, handling inline comments correctly.
+    // Unquoted values: everything before an unquoted # is the value.
+    // Quoted values: # inside quotes is part of the value.
+    let key = "";
+    let valueRaw: string;
+    let inQuotes = false;
+    let quoteChar = "";
+    let separatorFound = false;
+    let commentStart = -1;
+
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (inQuotes) {
+        if (c === quoteChar) {
+          inQuotes = false;
+        }
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        inQuotes = true;
+        quoteChar = c;
+        continue;
+      }
+      if (!separatorFound && c === ":") {
+        separatorFound = true;
+        key = line.slice(0, i).trim().toLowerCase();
+        continue;
+      }
+      if (separatorFound && c === "#" && commentStart === -1) {
+        commentStart = i;
+        break;
+      }
+    }
+
+    if (!separatorFound) {
+      // Not a key-value line — skip (e.g., a bare comment or other YAML)
+      continue;
+    }
+
+    if (commentStart !== -1) {
+      // valueRaw is the comment text, not the value — value is between separator and #
+      // Re-extract: everything after colon up to comment start
+      const colonIdx = line.indexOf(":");
+      valueRaw = line.slice(colonIdx + 1, commentStart).trim();
+    } else {
+      const colonIdx = line.indexOf(":");
+      valueRaw = line.slice(colonIdx + 1).trim();
+    }
+
+    // Strip surrounding quotes from the value for comparison
+    // Detect duplicate keys — any duplicate invalidates the whole setting for
+    // this key. We keep scanning so ALL duplicates are detected.
+    if (seenKeys.has(key)) {
+      if (key === "disable-model-invocation") {
+        dmiDuplicate = true;
+      }
+    } else {
+      seenKeys.add(key);
+    }
+
     if (key !== "disable-model-invocation") {
       continue;
     }
-    return line.slice(separator + 1).trim() === "true";
+
+    // P1.5-A: Strict boolean validation WITHOUT stripping quotes.
+    // `"false"` and `'true'` are quoted strings, not booleans.
+    // Only unquoted `true`/`false` (case-insensitive) are accepted.
+    // Do NOT return early — a later duplicate key invalidates the whole
+    // setting, so we must scan ALL frontmatter lines before deciding.
+    if (valueRaw.startsWith('"') || valueRaw.startsWith("'")) {
+      dmiInvalid = true;
+      continue;
+    }
+
+    const normalized = valueRaw.toLowerCase();
+    if (normalized === "true") {
+      dmiValue = "enabled";
+    } else if (normalized === "false") {
+      dmiValue = "disabled";
+    } else {
+      dmiInvalid = true;
+    }
   }
-  return false;
+
+  // After scanning ALL lines: duplicates or invalid values → invalid.
+  if (dmiInvalid || dmiDuplicate) {
+    return {
+      kind: "invalid",
+      reason: "duplicate or invalid disable-model-invocation",
+    };
+  }
+
+  // Property never seen → absent (not enabled).
+  if (dmiValue === null) {
+    return { kind: "absent" };
+  }
+
+  return dmiValue === "enabled" ? { kind: "enabled" } : { kind: "disabled" };
 }
 
 /**
@@ -255,23 +523,35 @@ export function parseRegistryTable(markdown: string): RegistryEntry[] {
  *   c. Project-scoped skills only when `isProjectTrusted()`.
  *   d. Absolute paths, regular files, symlink targets validated.
  *   e. No arbitrary file/secret reading — only the registry file is read.
- *   f. Skill roots allowlist: project roots + `userSkillDirs()` user roots.
+ *   f. Skill roots allowlist: project roots + `userSkillDirs` user roots.
  *   g. The registry file is never written or modified.
  *   h. Missing registry → continue with Pi inventory only (no blocking).
  */
 export class GentleShellRegistryAdapter implements SkillCatalogPort {
-  private readonly registryPath: string;
-
-  constructor(
+  private constructor(
     private readonly logger: LoggerPort,
-    private readonly isProjectTrusted: () => boolean,
     private readonly cwd: string,
+    private readonly isProjectTrusted?: () => boolean,
+  ) {}
+
+  static create(
+    logger: LoggerPort,
+    cwd: string,
+    isProjectTrusted?: () => boolean,
   ) {
-    this.registryPath = resolve(cwd, REGISTRY_FILE);
+    return new GentleShellRegistryAdapter(logger, cwd, isProjectTrusted);
   }
 
-  async discover(cwd?: string): Promise<readonly Skill[]> {
+  async discover(
+    cwd?: string,
+    _piSkills?: readonly PiInventorySkill[],
+    isProjectTrusted?: () => boolean,
+    { home, codexHome }: { home?: string; codexHome?: string | null } = {},
+  ): Promise<readonly Skill[]> {
     const effectiveCwd = cwd ?? this.cwd;
+    const trusted = isProjectTrusted
+      ? isProjectTrusted()
+      : (this.isProjectTrusted?.() ?? true);
     let raw: string;
     try {
       raw = await fs.readFile(resolve(effectiveCwd, REGISTRY_FILE), "utf8");
@@ -297,7 +577,7 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     const entries = parseRegistryTable(raw);
     this.logger.debug(
-      `parsed ${entries.length} registry entries from ${this.registryPath}`,
+      `parsed ${entries.length} registry entries from resolve(effectiveCwd, REGISTRY_FILE)`,
     );
 
     const skills: DiscoveredSkill[] = [];
@@ -306,9 +586,20 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
 
     // Rule f: skill roots allowlist — resolved once per discover() call so
     // canonical skill paths are compared against canonical roots.
-    const roots = await resolvedSkillRoots(effectiveCwd);
+    const { projectRoots, userRoots } = await resolvedSkillRoots(effectiveCwd, {
+      home,
+      codexHome,
+    });
 
     for (const entry of entries) {
+      // ODD-05: reject unknown/malformed scopes explicitly.
+      if (validateScope(entry.scope) === null) {
+        this.logger.warn(
+          `registry entry "${entry.name}": unknown or malformed scope "${entry.scope}", skipping`,
+        );
+        continue;
+      }
+
       // Rule d: absolute path required.
       if (!isAbsolute(entry.skillMdPath)) {
         this.logger.warn(
@@ -346,15 +637,30 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       }
 
       // Rule f: skill roots allowlist.
-      if (!isWithinAllowedRoots(canonical, roots)) {
+      if (
+        !isWithinAllowedRoots(canonical, projectRoots) &&
+        !isWithinAllowedRoots(canonical, userRoots)
+      ) {
         this.logger.warn(
           `registry entry "${entry.name}": path escapes allowed skill roots, skipping`,
         );
         continue;
       }
 
+      // P1.4: determine effective scope from canonical location.
+      // If the skill is under a project skill root, its effective scope is "project"
+      // regardless of the registry's free-text scope label.
+      // If the skill is under a user root only, scope = "user".
+      const effectiveScope = determineEffectiveScope(
+        canonical,
+        projectRoots,
+        userRoots,
+        entry.scope,
+      );
+
       // Rule c: project-scoped skills only in a trusted project.
-      if (entry.scope === "project" && !this.isProjectTrusted()) {
+      // Use effective scope (location-derived) rather than registry label.
+      if (effectiveScope === "project" && !trusted) {
         this.logger.warn(
           `registry entry "${entry.name}": project-scoped skill in untrusted project, skipping`,
         );
@@ -362,6 +668,8 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       }
 
       // Rule b: deduplicate by identity and canonical path.
+      // P1.4: identity keeps the declared registry scope; effectiveScope is
+      // used only for the trust check.
       const identity = {
         name: entry.name,
         scope: entry.scope,
@@ -374,11 +682,15 @@ export class GentleShellRegistryAdapter implements SkillCatalogPort {
       seenIdentities.add(identityKey);
       seenPaths.add(canonical);
 
-      // P1.5: disableModelInvocation del frontmatter del SKILL.md. Si el
-      // archivo no se puede leer o el frontmatter no lo define, se deja false.
-      const disableModelInvocation = await readDisableModelInvocation(
-        entry.skillMdPath,
-      );
+      // P1.5: disableModelInvocation del frontmatter del SKILL.md.
+      // P2.7: Lectura acotada del frontmatter (solo encabezado, no todo el cuerpo).
+      // Fail-safe: `enabled` disables automatic invocation; `absent` does not
+      // (skill follows its configured/automatic policy); `invalid` (malformed,
+      // unreadable, ambiguous) MUST disable automatic invocation — an invalid
+      // value must never silently enable auto-invocation.
+      const dmi = await readDisableModelInvocation(entry.skillMdPath);
+      const disableModelInvocation =
+        dmi.kind === "enabled" || dmi.kind === "invalid";
 
       skills.push({
         identity,

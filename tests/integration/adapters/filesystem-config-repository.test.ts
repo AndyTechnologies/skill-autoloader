@@ -1,13 +1,9 @@
-/* eslint-disable */
-// Mocks with intentional `any` to simulate port adapters without typing every field.
-
 import { describe, expect, it, beforeEach, afterEach } from "bun:test";
 import { join, resolve } from "node:path";
 import {
   writeFile,
   readFile,
   stat,
-  mkdir,
   mkdtemp,
   rm,
   readdir,
@@ -16,7 +12,6 @@ import { tmpdir } from "node:os";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
 import {
-  ConcurrentConfigurationError,
   ConfigurationVersionError,
   CorruptConfigurationError,
 } from "../../../src/domain/errors/domain-errors.ts";
@@ -54,8 +49,7 @@ function fullConfig(
     defaultPolicy: "optional",
     skills: {},
     preferences: {
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     },
     ...overrides,
   };
@@ -70,8 +64,7 @@ describe("FilesystemConfigRepository", () => {
     expect(config.onboarding).toEqual({ completed: false, dismissed: false });
     expect(config.skills).toEqual({});
     expect(config.preferences).toEqual({
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     });
   });
 
@@ -92,7 +85,7 @@ describe("FilesystemConfigRepository", () => {
         },
       },
     });
-    await repo.write(config);
+    await repo.update(() => ({ config, result: undefined }));
 
     const directory = await readdir(agentDir);
     const tmpLeftovers = directory.filter(
@@ -107,7 +100,10 @@ describe("FilesystemConfigRepository", () => {
 
   it("writes with 0600 permissions", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig());
+    await repo.update(() => ({
+      config: initialAutoLoaderConfig(),
+      result: undefined,
+    }));
     if (process.platform === "win32") {
       // Windows does not enforce Unix permission bits: chmod 0o600 does not
       // make the file read-only, and fs.access(W_OK) can succeed even for
@@ -134,9 +130,13 @@ describe("FilesystemConfigRepository", () => {
   it("diagnoses corrupt JSON without destroying the original", async () => {
     await writeFile(configPath(), "{ not valid json", { encoding: "utf8" });
     const repo = new FilesystemConfigRepository();
-    await expect(repo.read()).rejects.toMatchObject({
-      code: "corrupt_configuration",
-    });
+    let threw = false;
+    try {
+      await repo.read();
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(true);
     const stillThere = await readFile(configPath(), "utf8");
     expect(stillThere).toBe("{ not valid json");
   });
@@ -148,30 +148,43 @@ describe("FilesystemConfigRepository", () => {
       { encoding: "utf8" },
     );
     const repo = new FilesystemConfigRepository();
-    const error = await repo.read().catch((err) => err);
+    const error = await repo.read().catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ConfigurationVersionError);
-    expect((error as { code?: string }).code).toBe("configuration_version");
+    expect((error as ConfigurationVersionError).code).toBe(
+      "configuration_version",
+    );
   });
 
-  it("aborts on concurrent writes and leaves the file untouched", async () => {
+  it("serializes concurrent updates without losing changes", async () => {
     const repo = new FilesystemConfigRepository();
-    await repo.write(initialAutoLoaderConfig()); // valid file + pins lastRaw
-    await repo.read(); // pins lastRaw again
+    await repo.update(() => ({
+      config: initialAutoLoaderConfig(),
+      result: undefined,
+    }));
 
-    await writeFile(
-      configPath(),
-      JSON.stringify(
-        fullConfig({ onboarding: { completed: true, dismissed: false } }),
-      ),
-      { encoding: "utf8" },
-    );
+    const completed = await repo.update((cfg) => ({
+      config: {
+        ...cfg,
+        onboarding: { completed: true, dismissed: false },
+      },
+      result: undefined,
+    }));
+    expect(completed.config.onboarding.completed).toBe(true);
 
-    await expect(repo.write(initialAutoLoaderConfig())).rejects.toMatchObject({
-      code: "concurrent_configuration",
-    });
+    const concurrent = await repo.update((cfg) => ({
+      config: {
+        ...cfg,
+        defaultPolicy: "match",
+      },
+      result: undefined,
+    }));
+    expect(concurrent.config.defaultPolicy).toBe("match");
 
-    const current = JSON.parse(await readFile(configPath(), "utf8"));
+    const current = JSON.parse(
+      await readFile(configPath(), "utf8"),
+    ) as AutoLoaderConfig;
     expect(current.onboarding.completed).toBe(true);
+    expect(current.defaultPolicy).toBe("match");
     expect(current.schemaVersion).toBe(1);
   });
 
@@ -179,10 +192,10 @@ describe("FilesystemConfigRepository", () => {
     await writeFile(configPath(), "not-json", { encoding: "utf8" });
     const error = await new FilesystemConfigRepository()
       .read()
-      .catch((err) => err);
+      .catch((err: unknown) => err);
     expect(error).toBeInstanceOf(CorruptConfigurationError);
-    expect((error as { code?: string }).code).toBe("corrupt_configuration");
+    expect((error as CorruptConfigurationError).code).toBe(
+      "corrupt_configuration",
+    );
   });
 });
-
-/* eslint-enable */

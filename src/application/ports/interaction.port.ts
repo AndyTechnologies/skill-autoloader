@@ -24,5 +24,5 @@ export interface InteractionPort {
   notify(options: {
     readonly message: string;
     readonly kind?: "info" | "warn" | "error";
-  }): void;
+  }): Promise<void>;
 }

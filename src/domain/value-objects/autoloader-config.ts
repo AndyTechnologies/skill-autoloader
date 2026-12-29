@@ -26,7 +26,6 @@ export interface OnboardingState {
 
 export interface Preferences {
   readonly showLoadNotifications: boolean;
-  readonly softContextWarningCharacters: number;
 }
 
 export interface SkillConfig {
@@ -60,8 +59,7 @@ export function initialAutoLoaderConfig(): AutoLoaderConfig {
     defaultPolicy: DEFAULT_ACTIVATION_POLICY,
     skills: {},
     preferences: {
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     },
   };
 }

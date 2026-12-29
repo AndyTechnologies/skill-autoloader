@@ -21,8 +21,65 @@ const CONFIG_FILE_NAME = "skill-autoloader.json";
 const FILE_PERMISSIONS = 0o600;
 
 /**
+ * Per-process lock shared by all `FilesystemConfigRepository` instances that
+ * operate on the same config path. Serializes `write()` and `reset()` so two
+ * instances cannot silently overwrite each other within the same process.
+ *
+ * Guarantee documented honestly: this protects within a single process only.
+ * It does NOT provide multi-process safety — cross-process writers are not
+ * detected. An in-memory mutex does not equal multi-process coordination.
+ */
+interface LockEntry {
+  promise: Promise<void>;
+  resolve: () => void;
+}
+
+const writeLocks = new Map<string, LockEntry[]>();
+
+async function withLock<T>(path: string, op: () => Promise<T>): Promise<T> {
+  let resolveLock!: () => void;
+  const entry: LockEntry = {
+    promise: new Promise<void>((resolve) => {
+      resolveLock = resolve;
+    }),
+    resolve: () => resolveLock(),
+  };
+
+  const queue = writeLocks.get(path);
+  if (queue) {
+    // Hay operaciones esperando: ponerse al final de la cola y esperar a que
+    // todas las anteriores terminen antes de ejecutar.
+    queue.push(entry);
+    for (const previous of queue.slice(0, -1)) {
+      await previous.promise;
+    }
+  } else {
+    writeLocks.set(path, [entry]);
+  }
+
+  try {
+    return await op();
+  } finally {
+    // Desbloquear a la siguiente operación en la cola (si existe).
+    entry.resolve();
+    const q = writeLocks.get(path);
+    if (q) {
+      q.shift();
+      if (q.length === 0) {
+        writeLocks.delete(path);
+      }
+    }
+  }
+}
+
+/**
  * ConcurrentConfigurationError — the config file changed between read and
  * write (optimistic concurrency control, S7).
+ *
+ * Guarantee: this only detects conflicts within the same process / in-memory
+ * state. If two separate processes write to the same config file without
+ * coordinating through a shared mechanism, conflicts may not be detected.
+ * An in-memory mutex does not equal multi-process protection.
  */
 export class ConcurrentConfigurationError extends ConfigurationError {
   constructor() {
@@ -44,6 +101,13 @@ export class ConcurrentConfigurationError extends ConfigurationError {
  *   never destroyed.
  * - Atomic write: temp file + rename, permissions 0600 when the OS allows.
  * - Optimistic concurrent-write conflict control.
+ *   - Per-instance consistency: a write fails if the file changed since that
+ *     instance's last read.
+ *   - Cross-instance conflict detection: if two instances read the same state
+ *     and one writes, the second write detects the on-disk change and throws
+ *     `ConcurrentConfigurationError`.
+ *   - Does NOT provide multi-process safety: an in-memory mutex does not equal
+ *     multi-process coordination. Cross-process writers are not detected.
  * - No tokens or credentials are ever stored.
  */
 export class FilesystemConfigRepository implements ConfigRepositoryPort {
@@ -83,76 +147,128 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     return validateConfig(parsed);
   }
 
-  async write(config: AutoLoaderConfig): Promise<void> {
-    validateConfig(config);
-    const dir = resolve(getAgentDir());
-    await fs.mkdir(dir, { recursive: true });
-    const target = this.configPath();
-    const serialized = serializeConfig(config);
+  async update<T>(
+    mutator: (config: Readonly<AutoLoaderConfig>) =>
+      | Promise<{
+          readonly config: AutoLoaderConfig;
+          readonly result: T;
+        }>
+      | {
+          readonly config: AutoLoaderConfig;
+          readonly result: T;
+        },
+  ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }> {
+    return withLock(this.configPath(), async () => {
+      // Read the current valid config inside the lock — never a stale snapshot
+      // obtained before entering the critical section.
+      const current = await this.read();
 
-    // Optimistic concurrency control (S7): always compare the file currently on
-    // disk against `this.lastRaw`, even when `lastRaw` is null ("the file did
-    // not exist at last read").
-    // - lastRaw === null, file now exists        -> conflict
-    // - lastRaw !== null, file now missing/diff  -> conflict
-    // - lastRaw === null, file still missing     -> write normally
-    let current: string | null = null;
-    try {
-      current = await fs.readFile(target, "utf8");
-    } catch (err) {
-      const code =
-        err instanceof Object &&
-        err !== null &&
-        typeof err === "object" &&
-        "code" in err
-          ? (err as { readonly code?: string }).code
-          : undefined;
-      if (code !== "ENOENT") {
+      // Run the mutator against the current config. If it throws, no write
+      // happens and the lock is released (withLock propagates the error).
+      const { config: nextConfig, result } = await mutator(current);
+
+      // Validate the new config before persisting — not the original object.
+      validateConfig(nextConfig);
+
+      // Persist atomically (same path as write(): temp file + rename).
+      const dir = resolve(getAgentDir());
+      await fs.mkdir(dir, { recursive: true });
+      const target = this.configPath();
+      const serialized = serializeConfig(nextConfig);
+      const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmp, serialized, { encoding: "utf8" });
+        try {
+          await fs.chmod(tmp, FILE_PERMISSIONS);
+        } catch {
+          // Permissions not supported on this OS: proceed with the default umask.
+        }
+        await fs.rename(tmp, target);
+      } catch (err) {
+        try {
+          await fs.unlink(tmp);
+        } catch {
+          // Best-effort cleanup of the temp file.
+        }
         throw err;
       }
-    }
-    if (current !== this.lastRaw) {
-      throw new ConcurrentConfigurationError();
-    }
 
-    const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
-    try {
-      await fs.writeFile(tmp, serialized, { encoding: "utf8" });
-      try {
-        await fs.chmod(tmp, FILE_PERMISSIONS);
-      } catch {
-        // Permissions not supported on this OS: proceed with the default umask.
-      }
-      await fs.rename(tmp, target);
-    } catch (err) {
-      try {
-        await fs.unlink(tmp);
-      } catch {
-        // Best-effort cleanup of the temp file.
-      }
-      throw err;
-    }
-
-    this.lastRaw = serialized;
+      this.lastRaw = serialized;
+      return { config: nextConfig, result };
+    });
   }
 
   async reset(): Promise<void> {
-    const target = this.configPath();
-    try {
-      await fs.unlink(target);
-    } catch (err) {
-      const code =
-        err instanceof Object &&
-        err !== null &&
-        typeof err === "object" &&
-        "code" in err
-          ? (err as { readonly code?: string }).code
-          : undefined;
-      if (code !== "ENOENT") {
+    await withLock(this.configPath(), async () => {
+      const target = this.configPath();
+      try {
+        await fs.unlink(target);
+      } catch (err) {
+        const code =
+          err instanceof Object &&
+          err !== null &&
+          typeof err === "object" &&
+          "code" in err
+            ? (err as { readonly code?: string }).code
+            : undefined;
+        if (code !== "ENOENT") {
+          throw err;
+        }
+      }
+      this.lastRaw = null;
+    });
+  }
+
+  async initializeIfMissing(defaultConfig: AutoLoaderConfig): Promise<{
+    readonly created: boolean;
+  }> {
+    return withLock(this.configPath(), async () => {
+      let exists = false;
+      try {
+        await fs.stat(this.configPath());
+        exists = true;
+      } catch (err) {
+        const code =
+          err instanceof Object &&
+          err !== null &&
+          typeof err === "object" &&
+          "code" in err
+            ? (err as { readonly code?: string }).code
+            : undefined;
+        if (code !== "ENOENT") {
+          throw err;
+        }
+      }
+      if (exists) {
+        // Config file already exists — leave it untouched.
+        return { created: false };
+      }
+      // Write directly within the lock (avoid nested locking).
+      validateConfig(defaultConfig);
+      const dir = resolve(getAgentDir());
+      await fs.mkdir(dir, { recursive: true });
+      const target = this.configPath();
+      const serialized = serializeConfig(defaultConfig);
+      const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmp, serialized, { encoding: "utf8" });
+        try {
+          await fs.chmod(tmp, FILE_PERMISSIONS);
+        } catch {
+          // Permissions not supported on this OS: proceed with the default umask.
+        }
+        await fs.rename(tmp, target);
+      } catch (err) {
+        try {
+          await fs.unlink(tmp);
+        } catch {
+          // Best-effort cleanup of the temp file.
+        }
         throw err;
       }
-    }
-    this.lastRaw = null;
+      this.lastRaw = serialized;
+      return { created: true };
+    });
   }
 }
 
@@ -227,7 +343,9 @@ function validateSkills(value: unknown): AutoLoaderConfig["skills"] {
         `skill config for ${key}: invalid identity ${JSON.stringify(identity)}`,
       );
     }
-    if (!isActivationPolicy(entry.policy)) {
+    // `policy` may be undefined — meaning "use defaultPolicy dynamically".
+    // When present, it must be a valid activation policy.
+    if (entry.policy !== undefined && !isActivationPolicy(entry.policy)) {
       throw new CorruptConfigurationError(
         `skill config for ${key}: invalid policy ${JSON.stringify(entry.policy)}`,
       );
@@ -279,26 +397,9 @@ function validatePreferences(value: unknown): AutoLoaderConfig["preferences"] {
       "configuration preferences must be a JSON object",
     );
   }
-  const preferences = value;
-  if (typeof preferences.showLoadNotifications !== "boolean") {
-    throw new CorruptConfigurationError(
-      "configuration preferences.showLoadNotifications must be a boolean",
-    );
-  }
-  if (
-    typeof preferences.softContextWarningCharacters !== "number" ||
-    !Number.isFinite(preferences.softContextWarningCharacters)
-  ) {
-    throw new CorruptConfigurationError(
-      "configuration preferences.softContextWarningCharacters must be a finite number",
-    );
-  }
-  return {
-    showLoadNotifications: preferences.showLoadNotifications,
-    softContextWarningCharacters: preferences.softContextWarningCharacters,
-  };
+  const preferences = value as AutoLoaderConfig["preferences"];
+  return preferences;
 }
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === "object" &&

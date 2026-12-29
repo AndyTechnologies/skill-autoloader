@@ -1,4 +1,3 @@
-/* eslint-disable */
 // Mocks with intentional `any` to simulate port adapters without typing every field.
 
 import { describe, expect, it } from "bun:test";
@@ -21,10 +20,7 @@ describe("initialAutoLoaderConfig", () => {
     expect(config.onboarding).toEqual({ completed: false, dismissed: false });
     expect(config.skills).toEqual({});
     expect(config.preferences).toEqual({
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
+      showLoadNotifications: false,
     });
   });
 });
-
-/* eslint-enable */

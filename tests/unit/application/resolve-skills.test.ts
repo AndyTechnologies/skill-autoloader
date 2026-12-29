@@ -37,20 +37,31 @@ class FakeCatalog implements SkillCatalogPort {
 }
 
 class FakeConfigRepository implements ConfigRepositoryPort {
-  writes = 0;
-
   constructor(private readonly config: AutoLoaderConfig) {}
 
   async read(): Promise<AutoLoaderConfig> {
     return this.config;
   }
 
-  async write(): Promise<void> {
-    this.writes += 1;
-  }
-
   async reset(): Promise<void> {
     return;
+  }
+
+  async update<T>(
+    mutator: (
+      config: Readonly<AutoLoaderConfig>,
+    ) =>
+      | Promise<{ readonly config: AutoLoaderConfig; readonly result: T }>
+      | { readonly config: AutoLoaderConfig; readonly result: T },
+  ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }> {
+    const next = await mutator(this.config);
+    return next;
+  }
+
+  async initializeIfMissing(
+    _defaultConfig: AutoLoaderConfig,
+  ): Promise<{ readonly created: boolean }> {
+    return { created: false };
   }
 }
 
@@ -60,10 +71,7 @@ function baseConfig(skills: AutoLoaderConfig["skills"]): AutoLoaderConfig {
     onboarding: { completed: false, dismissed: false },
     defaultPolicy: "optional",
     skills,
-    preferences: {
-      showLoadNotifications: true,
-      softContextWarningCharacters: 50000,
-    },
+    preferences: { showLoadNotifications: true },
   };
 }
 
@@ -96,24 +104,27 @@ describe("ResolveSkills", () => {
     const byId = Object.fromEntries(
       resolved.map((r) => [skillIdToString(r.skill.identity), r]),
     );
-    expect(byId["rust-development:user:pi"].policy).toBe("always");
-    expect(byId["rust-development:user:pi"].policySource).toBe("configured");
-    expect(byId["go-modules:user:pi"].policy).toBe("optional");
-    expect(byId["go-modules:user:pi"].policySource).toBe("default");
+    expect(byId["rust-development:user:pi"]!.policy).toBe("always");
+    expect(byId["rust-development:user:pi"]!.policySource).toBe("configured");
+    expect(byId["go-modules:user:pi"]!.policy).toBe("optional");
+    expect(byId["go-modules:user:pi"]!.policySource).toBe("default");
   });
 
   it("applies the configured default policy from the persisted config", async () => {
     const rust = makeSkill("rust-development");
-    const config = baseConfig({});
-    config.defaultPolicy = "match";
+    const config: AutoLoaderConfig = {
+      ...baseConfig({}),
+      defaultPolicy: "match",
+    };
     const useCase = new ResolveSkills(
       new FakeCatalog([rust]),
       new FakeConfigRepository(config),
       logger,
     );
     const resolved = await useCase.execute();
-    expect(resolved[0].policy).toBe("match");
-    expect(resolved[0].policySource).toBe("default");
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]!.policy).toBe("match");
+    expect(resolved[0]!.policySource).toBe("default");
   });
 
   it("passes the match rule through and keeps a reason per skill", async () => {
@@ -136,10 +147,11 @@ describe("ResolveSkills", () => {
       logger,
     );
     const resolved = await useCase.execute();
-    expect(resolved[0].matchRule?.mode).toBe("any");
-    expect(resolved[0].matchRule?.promptTerms).toEqual(["rust"]);
-    expect(resolved[0].policySource).toBe("configured");
-    expect(resolved[0].reason).toContain("rust-development");
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]!.matchRule?.mode).toBe("any");
+    expect(resolved[0]!.matchRule?.promptTerms).toEqual(["rust"]);
+    expect(resolved[0]!.policySource).toBe("configured");
+    expect(resolved[0]!.reason).toContain("rust-development");
   });
 });
 
