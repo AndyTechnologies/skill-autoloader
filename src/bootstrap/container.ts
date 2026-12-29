@@ -13,6 +13,7 @@ import { PiSkillInventoryAdapter } from "../adapters/outbound/pi/skill-inventory
 import { GentleShellRegistryAdapter } from "../adapters/outbound/gentle-shell/registry.adapter.ts";
 import { FilesystemConfigRepository } from "../adapters/outbound/filesystem/config-repository.adapter.ts";
 import { FilesystemSkillContentReader } from "../adapters/outbound/filesystem/skill-content.adapter.ts";
+import type { SkillContentPort } from "../application/ports/skill-content.port.ts";
 import { PiSystemPromptAdapter } from "../adapters/inbound/pi/system-prompt.adapter.ts";
 import { PiUiAdapter } from "../adapters/inbound/pi/ui-adapter.ts";
 import { CommandHandler } from "../adapters/inbound/pi/command-handler.ts";
@@ -59,56 +60,113 @@ class ConsoleLogger implements LoggerPort {
  * no watchers, servers, processes or timers, so there are no resources to
  * close. Loadable in plain Pi without gentle-shell.
  */
+
+/**
+ * CompositionOverrides — optional test-only overrides for the composition
+ * factory. Production code does not pass any overrides.
+ */
+export interface CompositionOverrides {
+  readonly contentReader?: SkillContentPort;
+}
+
+/**
+ * createComposition — shared composition factory used by Container and tests.
+ *
+ * Builds: Pi Extension Adapter -> Application Use Cases -> Domain Services ->
+ * Ports -> Adapters. Constructor injection only; no DI container.
+ *
+ * Both production Container and tests use exactly this factory, guaranteeing
+ * identical composition. Tests may inject a decorated SkillContentPort to
+ * control internal interleaving in concurrent session scenarios.
+ */
+export function createComposition(
+  pi: ExtensionAPI,
+  overrides: CompositionOverrides = {},
+): {
+  readonly lifecycle: LifecycleHandler;
+  readonly configRepository: FilesystemConfigRepository;
+  readonly discoverSkills: DiscoverSkills;
+  readonly resolveSkills: ResolveSkills;
+  readonly loadSkills: LoadSkills;
+  readonly manageSkillPolicy: ManageSkillPolicy;
+  readonly commandHandler: CommandHandler;
+  readonly getDiagnostics: GetDiagnostics;
+  readonly logger: LoggerPort;
+} {
+  const logger = new ConsoleLogger();
+  const configRepository = new FilesystemConfigRepository();
+  const createInteraction = (ctx: ExtensionContext): InteractionPort =>
+    new PiUiAdapter(ctx.ui);
+  const matchEvaluator = new MatchEvaluator();
+
+  const piInventory = new PiSkillInventoryAdapter(logger);
+  const registry = GentleShellRegistryAdapter.create(logger, "");
+  const catalog = new CompositeSkillCatalog(
+    piInventory,
+    registry,
+    logger,
+    realpathSync,
+  );
+  const contentReader =
+    overrides.contentReader ?? new FilesystemSkillContentReader();
+  const injector = new PiSystemPromptAdapter(logger);
+
+  const discoverSkills = new DiscoverSkills(catalog, logger);
+  const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
+  const loadSkills = new LoadSkills(
+    catalog,
+    contentReader,
+    injector,
+    logger,
+    async () => (await configRepository.read()).preferences,
+  );
+  const manageSkillPolicy = new ManageSkillPolicy(configRepository, logger);
+  const initializeConfiguration = new InitializeConfiguration(
+    configRepository,
+    logger,
+  );
+  const getDiagnostics = new GetDiagnostics(configRepository, logger);
+  const commandHandler = new CommandHandler();
+
+  const lifecycle = new LifecycleHandler(
+    initializeConfiguration,
+    discoverSkills,
+    resolveSkills,
+    loadSkills,
+    manageSkillPolicy,
+    injector,
+    createInteraction,
+    matchEvaluator,
+    configRepository,
+    logger,
+  );
+
+  return {
+    lifecycle,
+    configRepository,
+    discoverSkills,
+    resolveSkills,
+    loadSkills,
+    manageSkillPolicy,
+    commandHandler,
+    getDiagnostics,
+    logger,
+  };
+}
+
 export class Container {
   constructor(private readonly pi: ExtensionAPI) {}
 
   build(): void {
-    const logger = new ConsoleLogger();
-    const configRepository = new FilesystemConfigRepository();
-    const createInteraction = (ctx: ExtensionContext): InteractionPort =>
-      new PiUiAdapter(ctx.ui);
-    const matchEvaluator = new MatchEvaluator();
-
-    const piInventory = new PiSkillInventoryAdapter(logger);
-    const registry = GentleShellRegistryAdapter.create(logger, "");
-    const catalog = new CompositeSkillCatalog(
-      piInventory,
-      registry,
-      logger,
-      realpathSync,
-    );
-    const contentReader = new FilesystemSkillContentReader();
-    const injector = new PiSystemPromptAdapter(logger);
-
-    const discoverSkills = new DiscoverSkills(catalog, logger);
-    const resolveSkills = new ResolveSkills(catalog, configRepository, logger);
-    const loadSkills = new LoadSkills(
-      catalog,
-      contentReader,
-      injector,
-      logger,
-      async () => (await configRepository.read()).preferences,
-    );
-    const manageSkillPolicy = new ManageSkillPolicy(configRepository, logger);
-    const initializeConfiguration = new InitializeConfiguration(
+    const {
+      lifecycle,
       configRepository,
-      logger,
-    );
-    const getDiagnostics = new GetDiagnostics(configRepository, logger);
-    const commandHandler = new CommandHandler();
-
-    const lifecycle = new LifecycleHandler(
-      initializeConfiguration,
       discoverSkills,
       resolveSkills,
-      loadSkills,
-      manageSkillPolicy,
-      injector,
-      createInteraction,
-      matchEvaluator,
-      configRepository,
+      commandHandler,
+      getDiagnostics,
       logger,
-    );
+    } = createComposition(this.pi);
 
     this.pi.on(
       "session_start",

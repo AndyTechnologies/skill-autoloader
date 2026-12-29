@@ -17,10 +17,16 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { InteractionPort } from "../../../src/application/ports/interaction.port.ts";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
+import { DiscoverSkills } from "../../../src/application/use-cases/discover-skills.ts";
+import { ResolveSkills } from "../../../src/application/use-cases/resolve-skills.ts";
+import { LoadSkills } from "../../../src/application/use-cases/load-skills.ts";
+import { ManageSkillPolicy } from "../../../src/application/use-cases/manage-skill-policy.ts";
+import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/filesystem/skill-content.adapter.ts";
 import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
 import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
 import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
+import type { Preferences } from "../../../src/domain/value-objects/autoloader-config.ts";
 
 let agentDir = "";
 let previousAgentDir: string | undefined = undefined;
@@ -93,10 +99,23 @@ function handlerWith(
 ): LifecycleHandler {
   return new LifecycleHandler(
     new InitializeConfiguration(new FilesystemConfigRepository(), logger),
-    new FakeCatalog(),
-    new FakeResolveSkills(),
-    new FakeLoadSkills(),
-    new FakeManageSkillPolicy(),
+    new DiscoverSkills(new FakeCatalog(), logger),
+    new ResolveSkills(
+      new FakeCatalog(),
+      new FilesystemConfigRepository(),
+      logger,
+    ),
+    new LoadSkills(
+      new FakeCatalog(),
+      new FilesystemSkillContentReader(),
+      {
+        inject: async (_sections: any, skills: any) => {},
+        clear: async (_sections: any) => {},
+      },
+      logger,
+      () => Promise.resolve(initialAutoLoaderConfig().preferences),
+    ),
+    new ManageSkillPolicy(new FilesystemConfigRepository(), logger),
     {
       inject: async (_sections: any, skills: any) => {},
       clear: async (_sections: any) => {},

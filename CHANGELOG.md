@@ -29,7 +29,7 @@ All notable changes to Skill AutoLoader are documented in this file.
 - **P1.5**: `disable-model-invocation` frontmatter parser hardened — invalid values (`1`, `0`, `null`, `"true"`, empty, etc.), duplicate keys in any order, unclosed frontmatter, and read errors all return `invalid` (never `absent` or `enabled`). BOM handling added. Inline `#` comments inside quoted values preserved. 28 regression tests (F01–F28).
 - **P1.5-DMI / DMI-01..DMI-13**: `shouldBlockAutoInvocation()` fail-closed policy — both `enabled` and `invalid` block auto-invocation; no ambiguous value silently enables auto-activation. Validated end-to-end through the real chain `readDisableModelInvocation` → `GentleShellRegistryAdapter` → composite catalog → `ResolveSkills` → `PolicyResolver` (individual explicit policies still win: DMI-09, DMI-10; unreadable SKILL.md → `disabled`: DMI-13). 13 regression tests (DMI-01 to DMI-13).
 - **P1.2**: Windows cross-volume (`C:` vs `D:`) and cross-UNC (`\\server1` vs `\\server2`) path escapes blocked — `matchGlobs()` rejects paths on different volumes/servers before relativization, even with glob `**`. Mixed Windows/POSIX root/path pairs rejected. 11 regression tests (P12-03 to P12-19).
-- **P1.6**: `ConfigRepositoryPort.write()` now requires `expectedRaw` (string | null) to prevent silent stale-snapshot overwrites. All lifecycle read+write operations converted to atomic `config.update()`. `UpdateConfiguration` uses atomic update. Per-process FIFO lock serializes all mutations per config path.
+- **P1.6**: `ConfigRepositoryPort.write()` eliminado; el contrato es `read()`, `reset()`, `update()` (read-modify-write atómico con lock por ruta) e `initializeIfMissing()`. Per-process FIFO lock serializa todas las mutaciones por ruta de configuración.
 - **P2.3**: `SkillConfig.policy` made optional (`policy?`) — `updateMatchRule()` no longer materializes `defaultPolicy` as an individual override when no individual policy exists. `ResolveSkills` applies `defaultPolicy` dynamically. Individual policies preserved on MatchRule edits. 4 regression tests.
 - **R1/R3**: Shared mutable state fully eliminated — `PiSystemPromptAdapter.sections`/`bindSections()`, `PiSkillInventoryAdapter.piSkills`/`setPiSkills()`, `Container.projectTrust` box removed. `sections`, `piSkills`, and `projectTrust` passed per-invocation through port/adapter contracts. 3 session isolation tests (S01, S02, S03).
 - **R4**: `showLoadNotifications` preference now has runtime effect — `LoadSkills` notifies via `InteractionPort.notify()` when skills are loaded and the preference is enabled. `notify()` failures are non-fatal (skills continue loading). `softContextWarningCharacters` validated but runtime effect deferred (requires context-window info). 4 regression tests (R4-01 to R4-04).
@@ -52,11 +52,16 @@ All notable changes to Skill AutoLoader are documented in this file.
 - **check-boundaries**: reescrito para resolver imports relativos (no solo cadenas literales) y detectar referencias a `src/adapters` y `src/bootstrap` desde `application`, plus `node:fs`/`bun`/`@earendil-works/pi-coding-agent` desde `domain`. Detecta tanto violaciones de package como de ruta relativa.
 - **Typecheck de tests**: `typecheck:tests` incluye `tests/**/*.ts` (unit, integration, compatibility) y pasa con 0 errores. Añadido como paso explícito en el script `check` y preparado para el workflow CI en los 3 sistemas operativos.
 
+- **ODD-12.1.1**: R4-04 y R4-05 reescritas con fixtures portables (`mkdtemp` + `SKILL.md` real); eliminado ruta personal fija en `lifecycle-handler.test.ts`.
+- **ODD-12.1.3**: `check-boundaries.ts` reescrito con detección de imports type, reexportaciones, import dinámicos y `require()`; comentarios y strings excluidos; detecta imports relativos hacia `src/adapters`/`src/bootstrap` desde `application`, y `node:fs`/`bun`/`@earendil-works/pi-coding-agent` desde `domain`.
+- **ODD-12.1.4**: S01-S10 con barreras de concurrencia (sin temporizadores); añadidas S11 y S12 con intercalación interna en `readSkill()` usando `BlockingSkillContentReader`.
+- **ODD-12.1.5**: `resolveCanonicalPath` de `CompositeSkillCatalog` ahora obligatorio con fallback seguro (ruta cruda si el resolutor falla).
+
 ### Testing
 
-- 328 tests across 24 files (0 failures) via `bun test` — up from 174 baseline, including new regression tests for every confirmed defect (P26-10B dedup por ruta canónica, S01-S10 aislamiento, DMI-01 a DMI-13).
+- 332 tests across 24 files (0 failures) via `bun test` — up from 174 baseline.
 - Typecheck (`bun check`), `typecheck:tsc`, `typecheck:tests`, format, boundaries, package:check all pass.
-- `bun lint` passes with zero warnings on 89 files (CI green on Ubuntu/macOS/Windows with Bun 1.5.0).
+- `bun lint` passes with zero warnings on 89 files.
 
 [v0.1.1] — 2025-12-20
 

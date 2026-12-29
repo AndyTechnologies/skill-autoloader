@@ -16,7 +16,7 @@ The test suite contains the following categories:
 
 - Test adapters, repositories, and the dependency injection container
 - Run against isolated profiles/mocks, no live host required
-- 7 files (~129 test cases)
+- 7 files (~139 test cases)
 
 ### Contract tests (`tests/compatibility/`)
 
@@ -40,11 +40,11 @@ The test suite contains the following categories:
 - Not currently present in the repository; would require live host environments
 - Would test actual UI interactions, not simulated interfaces
 
-Total: 328 tests across 24 files via `bun test`: **328 pass**, **0 failures**, **712 expect() calls**.
+Total: 332 tests across 24 files via `bun test`: **332 pass**, **0 failures**, **733 expect() calls**.
 
 ## Verified claims
 
-- **Contract/adapter/format tests** run via `bun test`: 328 pass across 24 files; 0 failures (all tests introduced or modified by ODD-10 through ODD-12 pass).
+- **Contract/adapter/format tests** run via `bun test`: 332 pass across 24 files; 0 failures (all tests introduced or modified by ODD-10 through ODD-12.1 pass).
 - **Type compatibility** verified against Pi 1.10.0 installed API (`types/pi-coding-agent.d.ts`).
 - **No host is E2E-verified**: the `tests/compatibility/` suite exercises mock/simulated interfaces. Real E2E verification would require running against live Pi TUI, gentle-shell TUI, or gentle-shell-gpui RPC hosts.
 - Pi TUI and gentle-shell TUI contract tests confirm the extension UI primitives (`ctx.ui.select`, `confirm`, `input`, `editor`, `notify`) work correctly within their contract boundaries.

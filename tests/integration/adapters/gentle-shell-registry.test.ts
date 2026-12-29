@@ -12,6 +12,7 @@ import {
   readFile,
   chmod,
 } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import {
   GentleShellRegistryAdapter,
@@ -1343,6 +1344,7 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
         new PiSkillInventoryAdapter(logger),
         GentleShellRegistryAdapter.create(logger, skillDir),
         logger,
+        realpathSync,
       );
       const useCase = new ResolveSkills(catalog, configRepository, logger);
       const resolved = await useCase.execute(

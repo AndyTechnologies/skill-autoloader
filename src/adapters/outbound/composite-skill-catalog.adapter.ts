@@ -18,16 +18,18 @@ import type { PiSkillInventoryAdapter } from "./pi/skill-inventory.adapter.ts";
  * Both the production `Container` and the test suite use exactly the same
  * composition logic — no replica.
  *
- * `resolveCanonicalPath` is optional; when provided it resolves symlinks for
- * duplicate-path detection. When omitted, raw paths are used. This keeps the
- * adapter free of `node:fs` imports by accepting the resolver as a parameter.
+ * `resolveCanonicalPath` is mandatory. When it fails (e.g. path does not
+ * exist), the raw path is used as a fail-safe so that skills with
+ * unresolvable paths are still discovered rather than silently dropped.
+ * This keeps the adapter free of `node:fs` imports by accepting the
+ * resolver as a parameter.
  */
 export class CompositeSkillCatalog implements SkillCatalogPort {
   constructor(
     private readonly pi: PiSkillInventoryAdapter,
     private readonly registry: GentleShellRegistryAdapter,
     private readonly logger: LoggerPort,
-    private readonly resolveCanonicalPath?: (path: string) => string | null,
+    private readonly resolveCanonicalPath: (path: string) => string | null,
   ) {}
 
   async discover(
@@ -50,9 +52,15 @@ export class CompositeSkillCatalog implements SkillCatalogPort {
       if (byIdentity.has(identityKey)) {
         return; // Pi inventory has priority on identity collisions.
       }
-      const canonical = this.resolveCanonicalPath
-        ? this.resolveCanonicalPath(skill.skillMdPath)
-        : skill.skillMdPath;
+
+      let canonical: string | null;
+      try {
+        canonical = this.resolveCanonicalPath(skill.skillMdPath);
+      } catch {
+        // Resolver failed (e.g. path does not exist): fall back to raw path
+        canonical = skill.skillMdPath;
+      }
+
       if (canonical !== null && seenPaths.has(canonical)) {
         return; // Duplicate canonical path.
       }

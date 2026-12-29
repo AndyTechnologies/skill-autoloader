@@ -19,10 +19,16 @@ import type {
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import type { LoggerPort } from "../../../src/application/ports/logger.port.ts";
+import { DiscoverSkills } from "../../../src/application/use-cases/discover-skills.ts";
+import { ResolveSkills } from "../../../src/application/use-cases/resolve-skills.ts";
+import { LoadSkills } from "../../../src/application/use-cases/load-skills.ts";
+import { ManageSkillPolicy } from "../../../src/application/use-cases/manage-skill-policy.ts";
+import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/filesystem/skill-content.adapter.ts";
 import type { SkillCatalogPort } from "../../../src/application/ports/skill-catalog.port.ts";
 import type { Skill } from "../../../src/domain/entities/skill.ts";
 import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
 import type { LoadedSkill } from "../../../src/application/use-cases/load-skills.ts";
+import type { Preferences } from "../../../src/domain/value-objects/autoloader-config.ts";
 
 const FIXTURES = new URL("../../../tests/fixtures/", import.meta.url);
 const RUST_SKILL_MD = fileURLToPath(
@@ -56,8 +62,9 @@ class FakeExtensionAPI {
     }
   >();
 
-  on(event: string, handler: (event: unknown, ctx: unknown) => unknown): void {
-    this.events.set(event, handler);
+  on(event: string, handler: Function): () => void {
+    this.events.set(event, handler as (event: unknown, ctx: unknown) => void);
+    return () => {};
   }
 
   registerCommand(
@@ -251,14 +258,23 @@ describe("Pi extension contract", () => {
       input: async () => undefined,
       editor: async () => undefined,
       notify: () => {},
-    };
+    } as unknown as ExtensionUIContext;
 
     const handler = new LifecycleHandler(
       initializeConfiguration,
-      new FakeCatalog(),
-      new FakeResolveSkills(),
-      new FakeLoadSkills(),
-      new FakeManageSkillPolicy(),
+      new DiscoverSkills(new FakeCatalog(), logger),
+      new ResolveSkills(new FakeCatalog(), configRepository, logger),
+      new LoadSkills(
+        new FakeCatalog(),
+        new FilesystemSkillContentReader(),
+        {
+          inject: async (_sections: any, skills: any) => {},
+          clear: async (_sections: any) => {},
+        },
+        logger,
+        () => Promise.resolve(initialAutoLoaderConfig().preferences),
+      ),
+      new ManageSkillPolicy(configRepository, logger),
       {
         inject: async (_sections: any, skills: any) => {},
         clear: async (_sections: any) => {},
@@ -299,10 +315,19 @@ describe("Pi extension contract", () => {
 
     const handler = new LifecycleHandler(
       initializeConfiguration,
-      new FakeCatalog(),
-      new FakeResolveSkills(),
-      new FakeLoadSkills(),
-      new FakeManageSkillPolicy(),
+      new DiscoverSkills(new FakeCatalog(), logger),
+      new ResolveSkills(new FakeCatalog(), configRepository, logger),
+      new LoadSkills(
+        new FakeCatalog(),
+        new FilesystemSkillContentReader(),
+        {
+          inject: async (_sections: any, skills: any) => {},
+          clear: async (_sections: any) => {},
+        },
+        logger,
+        () => Promise.resolve(initialAutoLoaderConfig().preferences),
+      ),
+      new ManageSkillPolicy(configRepository, logger),
       {
         inject: async (_sections: any, skills: any) => {},
         clear: async (_sections: any) => {},

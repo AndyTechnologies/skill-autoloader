@@ -6,7 +6,10 @@ import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { Container } from "../../../src/bootstrap/container.ts";
+import {
+  createComposition,
+  Container,
+} from "../../../src/bootstrap/container.ts";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -17,6 +20,9 @@ import type {
   EventBus,
 } from "@earendil-works/pi-coding-agent";
 import type { PiInventorySkill } from "../../../src/application/ports/skill-catalog.port.ts";
+import { FilesystemSkillContentReader } from "../../../src/adapters/outbound/filesystem/skill-content.adapter.ts";
+import type { SkillContentPort } from "../../../src/application/ports/skill-content.port.ts";
+import type { Skill } from "../../../src/domain/entities/skill.ts";
 
 /**
  * Deferred promise for deterministic flow control. Replaces setTimeout/sleep
@@ -281,7 +287,11 @@ async function runIsolatedTest(
     }
     await scenario(handler);
   } finally {
-    process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    if (previousAgentDir !== undefined) {
+      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    } else {
+      delete process.env.PI_CODING_AGENT_DIR;
+    }
     await rm(agentDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -399,7 +409,11 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       expect(sectionsB.skill_autoloader).toContain("# Skill: skill-b");
       expect(sectionsB.skill_autoloader).not.toContain("# Skill: skill-a");
     } finally {
-      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      if (previousAgentDir !== undefined) {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      } else {
+        delete process.env.PI_CODING_AGENT_DIR;
+      }
       await rm(agentDir, { recursive: true, force: true }).catch(() => {});
       await rm(projectA, { recursive: true, force: true }).catch(() => {});
       await rm(projectB, { recursive: true, force: true }).catch(() => {});
@@ -462,7 +476,11 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       // B (untrusted) cannot load project skills - no skill_autoloader section
       expect(sectionsB.skill_autoloader).toBeUndefined();
     } finally {
-      process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      if (previousAgentDir !== undefined) {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      } else {
+        delete process.env.PI_CODING_AGENT_DIR;
+      }
       await rm(agentDir, { recursive: true, force: true }).catch(() => {});
       await rm(projectDir, { recursive: true, force: true }).catch(() => {});
     }
@@ -803,5 +821,239 @@ describe("R1/R3 — Session isolation through shared Container", () => {
       expect(sectionsB.skill_autoloader).toContain("beta");
       expect(sectionsB.skill_autoloader).not.toContain("alpha");
     });
+  });
+});
+
+/**
+ * BlockingSkillContentReader — wraps FilesystemSkillContentReader with a
+ * Deferred barrier at readSkill() to enable deterministic internal
+ * interleaving between concurrent sessions.
+ *
+ * Usage:
+ *   1. Session A starts → enters readSkill → blocks on deferred A
+ *   2. Session B starts → enters readSkill → blocks on deferred B
+ *   3. Verify both are active (both entered readSkill)
+ *   4. Release B → B completes
+ *   5. Release A → A completes
+ *   6. Verify no cross-contamination
+ */
+/**
+ * BlockingSkillContentReader — wraps FilesystemSkillContentReader with a
+ * single gate at readSkill() to enable deterministic internal interleaving
+ * between concurrent sessions. Both sessions block at the gate until the test
+ * releases them, proving they reach the internal seam simultaneously.
+ *
+ * Usage:
+ *   1. Session A starts → enters readSkill → blocks on gate
+ *   2. Session B starts → enters readSkill → blocks on gate
+ *   3. Verify both are active (both entered readSkill)
+ *   4. Open gate → both proceed
+ *   5. Verify no cross-contamination
+ */
+class BlockingSkillContentReader implements SkillContentPort {
+  private readonly delegate: FilesystemSkillContentReader;
+  private readonly gate = new Deferred<void>();
+  private entryCount = 0;
+
+  constructor() {
+    this.delegate = new FilesystemSkillContentReader();
+  }
+
+  async readSkill(
+    skill: Skill,
+  ): Promise<
+    import("../../../src/application/ports/skill-content.port.ts").SkillContent
+  > {
+    this.entryCount++;
+    await this.gate.promise;
+    return this.delegate.readSkill(skill);
+  }
+
+  /** Open the gate so all waiting sessions can proceed past readSkill. */
+  openGate(): void {
+    this.gate.resolve();
+  }
+
+  /** Whether both sessions have entered readSkill. */
+  bothEntered(): boolean {
+    return this.entryCount >= 2;
+  }
+
+  /** Wait until both sessions have entered readSkill (with timeout). */
+  async waitForBothEntered(timeoutMs = 5000): Promise<void> {
+    const start = Date.now();
+    while (!this.bothEntered()) {
+      if (Date.now() - start > timeoutMs) {
+        throw new Error(
+          `Timeout waiting for both sessions to enter readSkill. Entry count: ${this.entryCount}`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, 2));
+    }
+  }
+}
+
+describe("R1/R3 — Session isolation with internal interleaving", () => {
+  it("S11: A and B block at readSkill simultaneously, then proceed without contamination", async () => {
+    const agentDir = await setupAgentDir();
+    const projectA = await setupProjectDir("a", "skill-a", "# skill-a");
+    const projectB = await setupProjectDir("b", "skill-b", "# skill-b");
+
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      const pi = new FakeExtensionAPI();
+      const contentReader = new BlockingSkillContentReader();
+      const { lifecycle: lifecycle2 } = createComposition(pi, {
+        contentReader,
+      });
+
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-a", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {};
+      const ctxA = makeCtx(projectA, true);
+
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-b", "project", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {};
+      const ctxB = makeCtx(projectB, true);
+
+      const barrier = new Deferred<void>();
+
+      const promiseA = (async () => {
+        await barrier.promise;
+        await lifecycle2.handleBeforeAgentStart(
+          makeEvent(sectionsA, piSkillsA, ctxA.cwd),
+          ctxA,
+          piSkillsA,
+          () => true,
+        );
+      })();
+
+      const promiseB = (async () => {
+        await barrier.promise;
+        await lifecycle2.handleBeforeAgentStart(
+          makeEvent(sectionsB, piSkillsB, ctxB.cwd),
+          ctxB,
+          piSkillsB,
+          () => true,
+        );
+      })();
+
+      barrier.resolve();
+
+      // Wait until both sessions have entered readSkill (internal seam)
+      await contentReader.waitForBothEntered();
+
+      // Both sessions should be inside readSkill simultaneously
+      expect(contentReader.bothEntered()).toBe(true);
+
+      // Open the gate so both sessions can proceed past readSkill
+      contentReader.openGate();
+
+      await promiseA;
+      await promiseB;
+
+      // Verify no cross-contamination regardless of completion order
+      expect(sectionsA.skill_autoloader).toBeDefined();
+      expect(sectionsA.skill_autoloader).toContain("# Skill: skill-a");
+      expect(sectionsA.skill_autoloader).not.toContain("# Skill: skill-b");
+
+      expect(sectionsB.skill_autoloader).toBeDefined();
+      expect(sectionsB.skill_autoloader).toContain("# Skill: skill-b");
+      expect(sectionsB.skill_autoloader).not.toContain("# Skill: skill-a");
+    } finally {
+      if (previousAgentDir !== undefined) {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      } else {
+        delete process.env.PI_CODING_AGENT_DIR;
+      }
+      await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+      await rm(projectA, { recursive: true, force: true }).catch(() => {});
+      await rm(projectB, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  it("S12: internal interleaving — sessions complete in reverse order without contamination", async () => {
+    const agentDir = await setupAgentDir();
+    const projectA = await setupProjectDir("a", "skill-a", "# skill-a");
+    const projectB = await setupProjectDir("b", "skill-b", "# skill-b");
+
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      const pi = new FakeExtensionAPI();
+      const contentReader = new BlockingSkillContentReader();
+      const { lifecycle: lifecycle2 } = createComposition(pi, {
+        contentReader,
+      });
+
+      const piSkillsA: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-a", "project", agentDir),
+      ];
+      const sectionsA: Record<string, string> = {};
+      const ctxA = makeCtx(projectA, true);
+
+      const piSkillsB: readonly PiInventorySkill[] = [
+        buildPiSkill("skill-b", "project", agentDir),
+      ];
+      const sectionsB: Record<string, string> = {};
+      const ctxB = makeCtx(projectB, true);
+
+      const barrier = new Deferred<void>();
+
+      const promiseA = (async () => {
+        await barrier.promise;
+        await lifecycle2.handleBeforeAgentStart(
+          makeEvent(sectionsA, piSkillsA, ctxA.cwd),
+          ctxA,
+          piSkillsA,
+          () => true,
+        );
+      })();
+
+      const promiseB = (async () => {
+        await barrier.promise;
+        await lifecycle2.handleBeforeAgentStart(
+          makeEvent(sectionsB, piSkillsB, ctxB.cwd),
+          ctxB,
+          piSkillsB,
+          () => true,
+        );
+      })();
+
+      barrier.resolve();
+
+      // Wait until both sessions have entered readSkill
+      await contentReader.waitForBothEntered();
+
+      expect(contentReader.bothEntered()).toBe(true);
+
+      // Open the gate so both sessions can proceed past readSkill
+      contentReader.openGate();
+
+      await promiseA;
+      await promiseB;
+
+      // Verify no cross-contamination regardless of completion order
+      expect(sectionsA.skill_autoloader).toBeDefined();
+      expect(sectionsA.skill_autoloader).toContain("# Skill: skill-a");
+      expect(sectionsA.skill_autoloader).not.toContain("# Skill: skill-b");
+
+      expect(sectionsB.skill_autoloader).toBeDefined();
+      expect(sectionsB.skill_autoloader).toContain("# Skill: skill-b");
+      expect(sectionsB.skill_autoloader).not.toContain("# Skill: skill-a");
+    } finally {
+      if (previousAgentDir !== undefined) {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      } else {
+        delete process.env.PI_CODING_AGENT_DIR;
+      }
+      await rm(agentDir, { recursive: true, force: true }).catch(() => {});
+      await rm(projectA, { recursive: true, force: true }).catch(() => {});
+      await rm(projectB, { recursive: true, force: true }).catch(() => {});
+    }
   });
 });

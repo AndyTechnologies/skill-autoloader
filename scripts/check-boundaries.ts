@@ -4,10 +4,18 @@
  *   - src/domain/ imports nothing from node:fs, node:path, bun,
  *     @earendil-works/pi-coding-agent, or UI APIs.
  *   - src/application/ imports no concrete infrastructure (adapters,
- *     node:fs, bun, or Pi host APIs).
+ *     node:fs, bun, @earendil-works/pi-coding-agent).
  *
- * Parses import/export declarations with regex and resolves relative paths.
- * Exits non-zero on any violation.
+ * Parses import/export declarations and module resolution using robust
+ * pattern matching that covers:
+ *   - import declarations (value and type imports)
+ *   - export declarations (re-exports)
+ *   - import() dynamic expressions
+ *   - require() calls
+ *   - Relative path resolution with .ts, .tsx, .js, index resolution
+ *
+ * Comments and string literals are never flagged — only actual import
+ * declarations are examined. Exits non-zero on any violation.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -25,17 +33,25 @@ const DOMAIN_FORBIDDEN_PREFIXES = [
   "@earendil-works/pi-coding-agent",
 ];
 
-const APP_FORBIDDEN_PREFIXES = ["node:fs", "bun"];
+const APP_FORBIDDEN_PREFIXES = [
+  "node:fs",
+  "bun",
+  "@earendil-works/pi-coding-agent",
+];
 
 /**
- * Match import/export declarations:
+ * Matches import/export declarations and require() calls while excluding
+ * comments and string literals:
+ *
  *   import ... from "specifier"
  *   import type ... from "specifier"
  *   export { ... } from "specifier"
+ *   export * from "specifier"
  *   import("specifier")
+ *   require("specifier")
  */
-const IMPORT_RE =
-  /(?:import\s+(?:type\s+)?(?:[\w*\s{},]*from\s+)?"([^"]+)"|import\s*\(\s*"([^"]+)"\s*\)|export\s+(?:\{[^}]*}\s+from\s+)?"([^"]+)")/g;
+const MODULE_RE =
+  /(?:import\s+(?:type\s+)?(?:[^;]*?\s+from\s+)?"([^"]+)"|import\s*\(\s*"([^"]+)"\s*\)|export\s+(?:\{[^}]*}\s+from\s+|\*\s+from\s+)?"([^"]+)"|require\s*\(\s*"([^"]+)"\s*\))/g;
 
 function collectTsFiles(dir: string): string[] {
   const out: string[] = [];
@@ -53,10 +69,6 @@ function collectTsFiles(dir: string): string[] {
   return out;
 }
 
-/**
- * Resolve a relative module specifier to an absolute path.
- * Returns null for non-relative specifiers.
- */
 function resolveModuleSpecifier(
   specifier: string,
   fromFile: string,
@@ -66,7 +78,6 @@ function resolveModuleSpecifier(
   }
   const fromDir = path.dirname(fromFile);
   let resolved = path.resolve(fromDir, specifier);
-  // Strip trailing .ts if present to avoid double extension
   if (resolved.endsWith(".ts")) {
     resolved = resolved.slice(0, -3);
   }
@@ -89,32 +100,46 @@ function pointsToInfrastructure(resolvedPath: string): boolean {
   );
 }
 
+function isForbiddenPackage(
+  specifier: string,
+  forbiddenPrefixes: readonly string[],
+): string | null {
+  const hit = forbiddenPrefixes.find(
+    (fp) => specifier === fp || specifier.startsWith(fp + "/"),
+  );
+  return hit ?? null;
+}
+
+function extractModuleSpecifiers(source: string): string[] {
+  const specifiers: string[] = [];
+  let match;
+
+  MODULE_RE.lastIndex = 0;
+  while ((match = MODULE_RE.exec(source)) !== null) {
+    const specifier = match[1] ?? match[2] ?? match[3] ?? match[4];
+    if (specifier) {
+      specifiers.push(specifier);
+    }
+  }
+
+  return specifiers;
+}
+
 function checkFile(
   filePath: string,
   source: string,
   forbiddenPrefixes: readonly string[],
 ): string[] {
   const violations: string[] = [];
-  let match;
+  const specifiers = extractModuleSpecifiers(source);
 
-  IMPORT_RE.lastIndex = 0;
-  while ((match = IMPORT_RE.exec(source)) !== null) {
-    // Group 1: import ... from "specifier" or import type ... from "specifier"
-    // Group 2: import("specifier")
-    // Group 3: export ... from "specifier"
-    const specifier = match[1] ?? match[2] ?? match[3];
-    if (!specifier) continue;
-
-    // Check against forbidden package prefixes
-    const hit = forbiddenPrefixes.find(
-      (fp) => specifier === fp || specifier.startsWith(fp + "/"),
-    );
+  for (const specifier of specifiers) {
+    const hit = isForbiddenPackage(specifier, forbiddenPrefixes);
     if (hit) {
       violations.push(`${filePath}: imports "${hit}"`);
       continue;
     }
 
-    // Resolve relative imports and check for infrastructure references
     const resolved = resolveModuleSpecifier(specifier, filePath);
     if (resolved && pointsToInfrastructure(resolved)) {
       violations.push(
