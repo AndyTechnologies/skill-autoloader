@@ -132,21 +132,18 @@ describe("FilesystemSkillContentReader", () => {
       notify: async () => {},
     };
 
-    const useCase = new LoadSkills(
-      catalog,
-      reader,
-      injector,
-      logger,
-      () =>
-        Promise.resolve({
-          showLoadNotifications: false,
-        }),
-      interaction,
+    const useCase = new LoadSkills(catalog, reader, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: false,
+      }),
     );
     const loaded = await useCase.execute(
       {},
       [broken],
-      (s) => `reason:${s.name}`,
+      (s) => ({
+        reason: `reason:${s.name}`,
+        effectivePolicy: "optional" as const,
+      }),
       interaction,
     );
     expect(loaded).toEqual([]);

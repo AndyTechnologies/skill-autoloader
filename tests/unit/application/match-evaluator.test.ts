@@ -5,7 +5,7 @@ import { MatchEvaluator } from "../../../src/application/services/match-evaluato
 import type { MatchRule } from "../../../src/domain/value-objects/match-rule.ts";
 import type { MatchContext } from "../../../src/application/services/match-evaluator.ts";
 
-function makeRule(partial: {
+function makeRule(partial?: {
   mode?: MatchRule["mode"];
   promptTerms?: string[];
   extensions?: string[];

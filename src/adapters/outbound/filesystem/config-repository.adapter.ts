@@ -147,62 +147,6 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
     return validateConfig(parsed);
   }
 
-  async write(
-    config: AutoLoaderConfig,
-    expectedRaw: string | null,
-  ): Promise<void> {
-    await withLock(this.configPath(), async () => {
-      validateConfig(config);
-      const dir = resolve(getAgentDir());
-      await fs.mkdir(dir, { recursive: true });
-      const target = this.configPath();
-      const serialized = serializeConfig(config);
-
-      // Read the current file contents within the lock.
-      let current: string | null = null;
-      try {
-        current = await fs.readFile(target, "utf8");
-      } catch (err) {
-        const code =
-          err instanceof Object &&
-          err !== null &&
-          typeof err === "object" &&
-          "code" in err
-            ? (err as { readonly code?: string }).code
-            : undefined;
-        if (code !== "ENOENT") {
-          throw err;
-        }
-      }
-
-      // Verify the file hasn't changed since the caller read it. expectedRaw
-      // is mandatory — every write() must provide the snapshot it is based on.
-      if (current !== expectedRaw) {
-        throw new ConcurrentConfigurationError();
-      }
-
-      const tmp = join(dir, `.skill-autoloader.json.${randomUUID()}.tmp`);
-      try {
-        await fs.writeFile(tmp, serialized, { encoding: "utf8" });
-        try {
-          await fs.chmod(tmp, FILE_PERMISSIONS);
-        } catch {
-          // Permissions not supported on this OS: proceed with the default umask.
-        }
-        await fs.rename(tmp, target);
-      } catch (err) {
-        try {
-          await fs.unlink(tmp);
-        } catch {
-          // Best-effort cleanup of the temp file.
-        }
-        throw err;
-      }
-
-      this.lastRaw = serialized;
-    });
-  }
-
   async update<T>(
     mutator: (config: Readonly<AutoLoaderConfig>) =>
       | Promise<{
@@ -299,7 +243,7 @@ export class FilesystemConfigRepository implements ConfigRepositoryPort {
         // Config file already exists — leave it untouched.
         return { created: false };
       }
-      // Write directly (do not call this.write() to avoid re-entering the lock).
+      // Write directly within the lock (avoid nested locking).
       validateConfig(defaultConfig);
       const dir = resolve(getAgentDir());
       await fs.mkdir(dir, { recursive: true });

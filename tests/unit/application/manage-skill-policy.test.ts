@@ -23,7 +23,11 @@ function makeLogger(): LoggerPort {
 function makeConfigRepository(
   initialConfig: Record<string, any>,
 ): ConfigRepositoryPort {
-  let storedConfig = {
+  let storedConfig: AutoLoaderConfig = {
+    schemaVersion: 1,
+    onboarding: { completed: false, dismissed: false },
+    defaultPolicy: "optional",
+    preferences: { showLoadNotifications: true },
     ...initialConfig,
     skills: { ...(initialConfig.skills ?? {}) },
   };
@@ -55,36 +59,42 @@ function makeConfigRepository(
       };
     },
     async update<T>(
-      mutator: (config: AutoLoaderConfig) => {
-        config: AutoLoaderConfig;
-        result: T;
-      },
-    ): Promise<{ config: AutoLoaderConfig; result: T }> {
-      const { config: nextConfig, result } = await mutator(storedConfig);
-      storedConfig = { ...nextConfig };
-      return { config: nextConfig, result };
+      mutator: (
+        config: Readonly<AutoLoaderConfig>,
+      ) =>
+        | Promise<{ readonly config: AutoLoaderConfig; readonly result: T }>
+        | { readonly config: AutoLoaderConfig; readonly result: T },
+    ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }> {
+      const next = await mutator(storedConfig);
+      storedConfig = { ...next.config };
+      return { config: storedConfig, result: next.result };
     },
-    async initializeIfMissing(): Promise<{ readonly created: boolean }> {
+    async initializeIfMissing(
+      _defaultConfig: AutoLoaderConfig,
+    ): Promise<{ readonly created: boolean }> {
       return { created: false };
     },
   };
 }
 
 interface AutoLoaderConfig {
-  schemaVersion: number;
-  onboarding: { completed: boolean; dismissed: boolean };
-  defaultPolicy: ActivationPolicy;
-  skills: Record<string, SkillConfig>;
-  preferences: {
-    showLoadNotifications: boolean;
+  readonly schemaVersion: number;
+  readonly onboarding: {
+    readonly completed: boolean;
+    readonly dismissed: boolean;
+  };
+  readonly defaultPolicy: ActivationPolicy;
+  readonly skills: Record<string, SkillConfig>;
+  readonly preferences: {
+    readonly showLoadNotifications: boolean;
   };
 }
 
 interface SkillConfig {
-  identity: string;
-  policy: ActivationPolicy;
-  matchRule?: MatchRule;
-  disableModelInvocation?: boolean;
+  readonly identity: string;
+  readonly policy?: ActivationPolicy;
+  readonly matchRule?: MatchRule;
+  readonly disableModelInvocation?: boolean;
 }
 
 const baseSkill = {
@@ -219,7 +229,9 @@ describe("ManageSkillPolicy", () => {
     const useCase = new ManageSkillPolicy(repo, makeLogger());
 
     await expect(
-      useCase.execute(baseId, "optional", { mode: "invalid" } as MatchRule),
+      useCase.execute(baseId, "optional", {
+        mode: "invalid",
+      } as unknown as MatchRule),
     ).rejects.toThrow();
 
     const readCfg = await repo.read();
@@ -278,16 +290,19 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
       };
     }
     async update<T>(
-      mutator: (config: AutoLoaderConfig) => {
-        config: AutoLoaderConfig;
-        result: T;
-      },
-    ): Promise<{ config: AutoLoaderConfig; result: T }> {
-      const { config: nextConfig, result } = await mutator(this.stored);
-      this.stored = { ...nextConfig };
-      return { config: nextConfig, result };
+      mutator: (
+        config: Readonly<AutoLoaderConfig>,
+      ) =>
+        | Promise<{ readonly config: AutoLoaderConfig; readonly result: T }>
+        | { readonly config: AutoLoaderConfig; readonly result: T },
+    ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }> {
+      const next = await mutator(this.stored);
+      this.stored = { ...next.config };
+      return { config: this.stored, result: next.result };
     }
-    async initializeIfMissing(): Promise<{ readonly created: boolean }> {
+    async initializeIfMissing(
+      _defaultConfig: AutoLoaderConfig,
+    ): Promise<{ readonly created: boolean }> {
       return { created: false };
     }
   }
@@ -392,7 +407,7 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
         ...cfg,
         skills: {
           ...cfg.skills,
-          [baseKey]: { ...cfg.skills[baseKey], policy: "always" },
+          [baseKey]: { ...cfg.skills[baseKey]!, policy: "always" },
         },
       },
       result: undefined,
@@ -448,7 +463,9 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     const useCase = new ManageSkillPolicy(repo, makeLogger());
 
     await expect(
-      useCase.execute(baseId, "optional", { mode: "invalid" } as MatchRule),
+      useCase.execute(baseId, "optional", {
+        mode: "invalid",
+      } as unknown as MatchRule),
     ).rejects.toThrow();
 
     const readCfg = await repo.read();
@@ -522,14 +539,14 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
     expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
 
     // Now change defaultPolicy — the skill should pick up the new default
-    await repo.update(async (cfg) => {
-      const next = { ...cfg, defaultPolicy: "never" };
-      return { config: next, result: undefined };
-    });
+    await repo.update(async (cfg) => ({
+      config: { ...cfg, defaultPolicy: "disabled" },
+      result: undefined,
+    }));
 
     readCfg = await repo.read();
-    expect(readCfg.defaultPolicy).toBe("never");
-    // Skill still has no individual policy — ResolveSkills will use "never"
+    expect(readCfg.defaultPolicy).toBe("disabled");
+    // Skill still has no individual policy — ResolveSkills will use "disabled"
     expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
   });
 
@@ -566,7 +583,7 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
 
   it("P2.3: ResolveSkills applies defaultPolicy when no individual policy", async () => {
     const repo = makeRepo({
-      defaultPolicy: "never",
+      defaultPolicy: "disabled",
       skills: {
         [baseKey]: {
           identity: baseKey,
@@ -592,7 +609,7 @@ describe("ManageSkillPolicy — ODD-06: MatchRule delete and atomic update", () 
 
     const readCfg = await repo.read();
     expect(readCfg.skills[baseKey]?.policy).toBeUndefined();
-    expect(readCfg.defaultPolicy).toBe("never");
+    expect(readCfg.defaultPolicy).toBe("disabled");
   });
 
   it("update() persists the mutator's returned config and returns its result (mock contract)", async () => {

@@ -1,9 +1,12 @@
 import type { Skill } from "../../domain/entities/skill.ts";
 import { skillIdToString } from "../../domain/value-objects/skill-id.ts";
-import type { LoggerPort } from "../ports/logger.port.ts";
-import type { PiInventorySkill } from "../ports/skill-catalog.port.ts";
-import { PiSkillInventoryAdapter } from "../../adapters/outbound/pi/skill-inventory.adapter.ts";
-import { GentleShellRegistryAdapter } from "../../adapters/outbound/gentle-shell/registry.adapter.ts";
+import type { LoggerPort } from "../../application/ports/logger.port.ts";
+import type {
+  PiInventorySkill,
+  SkillCatalogPort,
+} from "../../application/ports/skill-catalog.port.ts";
+import type { GentleShellRegistryAdapter } from "./gentle-shell/registry.adapter.ts";
+import type { PiSkillInventoryAdapter } from "./pi/skill-inventory.adapter.ts";
 
 /**
  * `CompositeSkillCatalog` merges the Pi inventory (authoritative) with the
@@ -11,14 +14,15 @@ import { GentleShellRegistryAdapter } from "../../adapters/outbound/gentle-shell
  * collisions; registry entries sharing a canonical path with an
  * already-known skill are dropped (deduplicate by identity + path, S5).
  *
- * Lives in the application layer so both the production `Container` and the
- * test suite use exactly the same composition logic — no replica.
+ * Lives in the outbound adapters layer, implementing `SkillCatalogPort`.
+ * Both the production `Container` and the test suite use exactly the same
+ * composition logic — no replica.
  *
  * `resolveCanonicalPath` is optional; when provided it resolves symlinks for
  * duplicate-path detection. When omitted, raw paths are used. This keeps the
- * application layer free of `node:fs` imports.
+ * adapter free of `node:fs` imports by accepting the resolver as a parameter.
  */
-export class CompositeSkillCatalog {
+export class CompositeSkillCatalog implements SkillCatalogPort {
   constructor(
     private readonly pi: PiSkillInventoryAdapter,
     private readonly registry: GentleShellRegistryAdapter,

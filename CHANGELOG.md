@@ -41,17 +41,22 @@ All notable changes to Skill AutoLoader are documented in this file.
 ### ODD-10 — documentación, PR metadata y gates finales
 
 - **reglas de regresión (regression-matrix.md)**: R4-01/R4-02 ahora describen el contrato real `InteractionPort.notify()` (no `logger.info`); R1/R3 apuntan al test real del contenedor compartido `S01–S10` en `tests/integration/adapters/session-isolation.test.ts`; `P2.6` tiene IDs únicos `P26-01` a `P26-35` (23 filas table-driven, todas las raíces cubiertas); DMI-06/DMI-07 describen pruebas de `PolicyResolver` real (cadena end-to-end), no de un helper; criterios de cobertura corregidos a thresholds globales de `bunfig.toml` (80% líneas, 75% funciones, no por archivo).
-- **P1.6**: `ConfigRepositoryPort.write()` eliminado del puerto; el contrato es `read()`, `reset()`, `update()` (read-modify-write atómico con lock por ruta) e `initializeIfMissing()`.
+- **P1.6**: `ConfigRepositoryPort.write()` eliminado del puerto; el contrato es `read()`, `reset()`, `update()` (read-modify-write atómico con lock por ruta) e `initializeIfMissing()`. El método `write()` público fue eliminado también del adaptador `FilesystemConfigRepository`; todos los consumidores (tests y `gentle-shell-registry.test.ts`) migran a `update()`.
 - **S01–S10**: aislamiento de sesiones probado contra un `Container` compartido con invocaciones concurrentes.
 - **R4-04**: `notify()` que rechaza no detiene la carga; las skills siguen cargándose e inyectándose con contenido real de SKILL.md.
 - **Tipos Pi (P2.8)**: `types/pi-coding-agent.d.ts` verificado contra el contrato instalado de Pi 1.10.0; `isPiInventorySkill()` valida el inventario en la frontera (C1-01 a C1-24c); no hay casts que oculten incompatibilidades.
 
+### ODD-12 — cierre de CI, type safety e integridad hexagonal
+
+- **CompositeSkillCatalog**: movido de `src/application/services/` a `src/adapters/outbound/composite-skill-catalog.adapter.ts`, implementando `SkillCatalogPort`. Ya no importa adaptadores concretos desde la capa de aplicación, respetando la dirección de dependencias hexagonal. El `Container` y los tests DMI importan desde la nueva ubicación.
+- **check-boundaries**: reescrito para resolver imports relativos (no solo cadenas literales) y detectar referencias a `src/adapters` y `src/bootstrap` desde `application`, plus `node:fs`/`bun`/`@earendil-works/pi-coding-agent` desde `domain`. Detecta tanto violaciones de package como de ruta relativa.
+- **Typecheck de tests**: `typecheck:tests` incluye `tests/**/*.ts` (unit, integration, compatibility) y pasa con 0 errores. Añadido como paso explícito en el script `check` y preparado para el workflow CI en los 3 sistemas operativos.
+
 ### Testing
 
-- 305 tests across 24 files (0 failures) via `bun test` — up from 174 baseline, including new regression tests for every confirmed defect.
-- Typecheck, format, boundaries, package:check all pass.
-- `bun lint` passes with zero warnings on 62 files (CI green on Ubuntu/macOS/Windows with Bun 1.5.0).
-- Coverage: 94.45% functions, 90.61% lines.
+- 328 tests across 24 files (0 failures) via `bun test` — up from 174 baseline, including new regression tests for every confirmed defect (P26-10B dedup por ruta canónica, S01-S10 aislamiento, DMI-01 a DMI-13).
+- Typecheck (`bun check`), `typecheck:tsc`, `typecheck:tests`, format, boundaries, package:check all pass.
+- `bun lint` passes with zero warnings on 89 files (CI green on Ubuntu/macOS/Windows with Bun 1.5.0).
 
 [v0.1.1] — 2025-12-20
 

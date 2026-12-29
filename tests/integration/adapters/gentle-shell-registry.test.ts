@@ -19,7 +19,7 @@ import {
   userSkillDirs,
 } from "../../../src/adapters/outbound/gentle-shell/registry.adapter.ts";
 import { PiSkillInventoryAdapter } from "../../../src/adapters/outbound/pi/skill-inventory.adapter.ts";
-import { CompositeSkillCatalog } from "../../../src/application/services/composite-catalog.ts";
+import { CompositeSkillCatalog } from "../../../src/adapters/outbound/composite-skill-catalog.adapter.ts";
 import { FilesystemConfigRepository } from "../../../src/adapters/outbound/filesystem/config-repository.adapter.ts";
 import { ResolveSkills } from "../../../src/application/use-cases/resolve-skills.ts";
 import type { ResolvedSkill } from "../../../src/application/use-cases/resolve-skills.ts";
@@ -1133,6 +1133,56 @@ describe("GentleShellRegistryAdapter", () => {
       }
     });
 
+    it("P26-10B: dos habilidades con identidad distinta que apuntan al mismo archivo canónico se deduplican", async () => {
+      const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
+      const skillDir = join(tempHome, ".gemini", "skills", "shared-skill");
+      try {
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(
+          join(skillDir, "SKILL.md"),
+          "# shared skill content",
+          "utf8",
+        );
+
+        const iso = await mkdtemp(join(tmpdir(), "skill-autoloader-registry-"));
+        await mkdir(join(iso, ".atl"), { recursive: true });
+        await writeFile(
+          join(iso, ".atl", "skill-registry.md"),
+          "| Skill | Trigger / description | Scope | Path |\n| --- | --- | --- | --- |\n" +
+            `| \`skill-alpha\` | alpha skill | user | ${join(
+              skillDir,
+              "SKILL.md",
+            )} |\n` +
+            `| \`skill-beta\` | beta skill | user | ${join(
+              skillDir,
+              "SKILL.md",
+            )} |\n`,
+          "utf8",
+        );
+
+        const adapter = GentleShellRegistryAdapter.create(
+          logger,
+          iso,
+          () => true,
+        );
+        const skills = await adapter.discover(
+          undefined,
+          undefined,
+          () => true,
+          { home: tempHome },
+        );
+
+        // Same canonical path → only one skill accepted (dedup by path).
+        expect(skills).toHaveLength(1);
+        expect(skills[0]!.name).toBe("skill-alpha");
+        expect(skills[0]!.skillMdPath).toBe(join(skillDir, "SKILL.md"));
+
+        await rm(iso, { recursive: true, force: true });
+      } finally {
+        await rm(tempHome, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
     it("P26-12: múltiples raíces de usuario con distinto scope y reglas de confianza", async () => {
       const tempHome = await mkdtemp(join(tmpdir(), "skill-autoloader-home-"));
       const projectDir = await mkdtemp(
@@ -1281,14 +1331,14 @@ describe("DMI-01 a DMI-13 — disable-model-invocation end-to-end (readDisableMo
         }
       }
       const configRepository = new FilesystemConfigRepository();
-      await configRepository.write(
-        {
+      await configRepository.update(() => ({
+        config: {
           ...initialAutoLoaderConfig(),
           defaultPolicy: params.defaultPolicy,
           skills: params.skills,
         },
-        null,
-      );
+        result: undefined,
+      }));
       const catalog = new CompositeSkillCatalog(
         new PiSkillInventoryAdapter(logger),
         GentleShellRegistryAdapter.create(logger, skillDir),

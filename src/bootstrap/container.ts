@@ -24,7 +24,7 @@ import { ManageSkillPolicy } from "../application/use-cases/manage-skill-policy.
 import { InitializeConfiguration } from "../application/use-cases/initialize-configuration.ts";
 import { GetDiagnostics } from "../application/use-cases/get-diagnostics.ts";
 import { MatchEvaluator } from "../application/services/match-evaluator.ts";
-import { CompositeSkillCatalog } from "../application/services/composite-catalog.ts";
+import { CompositeSkillCatalog } from "../adapters/outbound/composite-skill-catalog.adapter.ts";
 import { isPiInventorySkill } from "../application/ports/skill-catalog.port.ts";
 
 /**

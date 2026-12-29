@@ -16,13 +16,13 @@ The test suite contains the following categories:
 
 - Test adapters, repositories, and the dependency injection container
 - Run against isolated profiles/mocks, no live host required
-- 7 files (~115 test cases)
+- 7 files (~129 test cases)
 
 ### Contract tests (`tests/compatibility/`)
 
 - Test the extension contract against simulated/specified interfaces
 - **Do NOT describe as E2E-verified**: these test contracts, not live hosts
-- 3 files (~16 test cases)
+- 3 files (~18 test cases)
 
 ### Type-level compatibility checks
 
@@ -40,21 +40,11 @@ The test suite contains the following categories:
 - Not currently present in the repository; would require live host environments
 - Would test actual UI interactions, not simulated interfaces
 
-Total: 337 tests across 24 files via `bun test`: **336 pass**, **0 failures introducidos**, 1 fallo preexistente (error de parseo en `tests/integration/adapters/session-isolation.test.ts`, presente en el commit base, ajeno a este cambio). Ningún test nuevo falla.
-
-## Compatibility matrix
-
-| Host              | Integration         | Evidence          |
-| ----------------- | ------------------- | ----------------- |
-| Pi TUI            | Native extension UI | Contract-verified |
-| gentle-shell TUI  | Native extension UI | Contract-verified |
-| gentle-shell-gpui | Pi RPC extension UI | Contract-verified |
-
-Only verified where tested via contract tests. No host is claimed as E2E-verified, as the tests exercise simulated interfaces, not live hosts.
+Total: 328 tests across 24 files via `bun test`: **328 pass**, **0 failures**, **712 expect() calls**.
 
 ## Verified claims
 
-- **Contract/adapter/format tests** run via `bun test`: 336 pass across 24 files; the only failure is the preexisting parse error in `session-isolation.test.ts` (0 failures related to contracts or introduced by this change).
+- **Contract/adapter/format tests** run via `bun test`: 328 pass across 24 files; 0 failures (all tests introduced or modified by ODD-10 through ODD-12 pass).
 - **Type compatibility** verified against Pi 1.10.0 installed API (`types/pi-coding-agent.d.ts`).
 - **No host is E2E-verified**: the `tests/compatibility/` suite exercises mock/simulated interfaces. Real E2E verification would require running against live Pi TUI, gentle-shell TUI, or gentle-shell-gpui RPC hosts.
 - Pi TUI and gentle-shell TUI contract tests confirm the extension UI primitives (`ctx.ui.select`, `confirm`, `input`, `editor`, `notify`) work correctly within their contract boundaries.

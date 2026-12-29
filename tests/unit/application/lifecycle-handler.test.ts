@@ -36,15 +36,21 @@ class MockConfigRepository implements ConfigRepositoryPort {
     return this.config;
   }
   async update<T>(
-    _mutator: (config: AutoLoaderConfig) => Promise<T> | T,
-  ): Promise<{ result: T; config: AutoLoaderConfig }> {
-    const result = await _mutator(this.config);
-    return { result, config: this.config };
+    mutator: (
+      config: Readonly<AutoLoaderConfig>,
+    ) =>
+      | Promise<{ readonly config: AutoLoaderConfig; readonly result: T }>
+      | { readonly config: AutoLoaderConfig; readonly result: T },
+  ): Promise<{ readonly config: AutoLoaderConfig; readonly result: T }> {
+    const next = await mutator(this.config);
+    return { config: next.config, result: next.result };
   }
   async reset(): Promise<void> {
     return;
   }
-  async initializeIfMissing(): Promise<{ readonly created: boolean }> {
+  async initializeIfMissing(
+    _defaultConfig: AutoLoaderConfig,
+  ): Promise<{ readonly created: boolean }> {
     return { created: false };
   }
 }
@@ -114,7 +120,7 @@ class MockInteractionPort implements InteractionPort {
   async notify(options: {
     readonly message: string;
     readonly kind?: "info" | "warn" | "error";
-  }): void {
+  }): Promise<void> {
     this.injected.push(options.message);
   }
 }
@@ -167,13 +173,8 @@ function buildLifecycle(
 
   const discoverSkills = new DiscoverSkills(catalog, logger);
   const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
-  const loadSkills = new LoadSkills(
-    catalog,
-    content,
-    injector,
-    logger,
-    () => Promise.resolve(configRepo.config.preferences),
-    interaction,
+  const loadSkills = new LoadSkills(catalog, content, injector, logger, () =>
+    Promise.resolve(configRepo.config.preferences),
   );
   const initConfig = new InitializeConfiguration(configRepo, logger);
   const managePolicy = new ManageSkillPolicy(configRepo, logger);
@@ -186,7 +187,7 @@ function buildLifecycle(
     loadSkills,
     managePolicy,
     injector,
-    () => ({}) as ExtensionContext,
+    () => interaction,
     matchEvaluator,
     configRepo,
     logger,
@@ -328,7 +329,7 @@ describe("ODD-01 P1.2.2 — lifecycle end-to-end: projectRoot reaches MatchEvalu
 });
 
 describe("ODD-05 R1/R3 — session isolation between concurrent invocations", () => {
-  const makeSkill = (
+  const makeLocalSkill = (
     name: string,
     policy: "always" | "match" | "optional" | "disabled" = "match",
   ): Skill => {
@@ -372,13 +373,8 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
 
     const discoverSkills = new DiscoverSkills(catalog, logger);
     const resolveSkills = new ResolveSkills(catalog, configRepo, logger);
-    const loadSkills = new LoadSkills(
-      catalog,
-      content,
-      injector,
-      logger,
-      () => Promise.resolve(configRepo.config.preferences),
-      interaction,
+    const loadSkills = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve(configRepo.config.preferences),
     );
     const initConfig = new InitializeConfiguration(configRepo, logger);
     const managePolicy = new ManageSkillPolicy(configRepo, logger);
@@ -392,7 +388,7 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
         loadSkills,
         managePolicy,
         injector,
-        () => ({}) as ExtensionContext,
+        () => interaction,
         matchEvaluator,
         configRepo,
         logger,
@@ -402,8 +398,8 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
   }
 
   it("S01: two sessions with different injectories don't contaminate sections", async () => {
-    const skillA = makeSkill("skill-a");
-    const skillB = makeSkill("skill-b");
+    const skillA = makeLocalSkill("skill-a");
+    const skillB = makeLocalSkill("skill-b");
     const configA = makeConfig(skillA);
     const configB = makeConfig(skillB);
 
@@ -444,8 +440,20 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
   });
 
   it("S02: each lifecycle instance uses its own config repository", async () => {
-    const skillA = makeSkill("skill-a", "always");
-    const skillB = makeSkill("skill-b", "never");
+    const matchRuleA: MatchRule = {
+      mode: "any",
+      promptTerms: [],
+      extensions: [],
+      pathGlobs: [],
+    };
+    const matchRuleB: MatchRule = {
+      mode: "any",
+      promptTerms: [],
+      extensions: [],
+      pathGlobs: [],
+    };
+    const skillA = makeSkill("skill-a", matchRuleA);
+    const skillB = makeSkill("skill-b", matchRuleB);
     const configA = makeConfig(skillA);
     const configB = makeConfig(skillB);
 
@@ -467,7 +475,7 @@ describe("ODD-05 R1/R3 — session isolation between concurrent invocations", ()
 
     // Session A resolves skill-a with "always" policy → selected
     expect(resultA).toBeUndefined();
-    // Session B resolves skill-b with "never" policy → not selected
+    // Session B resolves skill-b with "disabled" policy → not selected
     expect(resultB).toBeUndefined();
   });
 });
@@ -530,16 +538,10 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
     };
     const interaction = new MockInteractionPort();
 
-    const useCase = new LoadSkills(
-      catalog,
-      content,
-      injector,
-      logger,
-      () =>
-        Promise.resolve({
-          showLoadNotifications: true,
-        }),
-      interaction,
+    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: true,
+      }),
     );
 
     const loaded = await useCase.execute(
@@ -569,16 +571,10 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
     };
     const interaction = new MockInteractionPort();
 
-    const useCase = new LoadSkills(
-      catalog,
-      content,
-      injector,
-      logger,
-      () =>
-        Promise.resolve({
-          showLoadNotifications: false,
-        }),
-      interaction,
+    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: false,
+      }),
     );
 
     const loaded = await useCase.execute(
@@ -608,16 +604,10 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
     };
     const interaction = new MockInteractionPort();
 
-    const useCase = new LoadSkills(
-      catalog,
-      content,
-      injector,
-      logger,
-      () =>
-        Promise.resolve({
-          showLoadNotifications: true,
-        }),
-      interaction,
+    const useCase = new LoadSkills(catalog, content, injector, logger, () =>
+      Promise.resolve({
+        showLoadNotifications: true,
+      }),
     );
 
     const loaded = await useCase.execute(
@@ -714,16 +704,16 @@ describe("ODD-06 R4 — showLoadNotifications runtime effect", () => {
 
     // Las skills siguen cargándose (longitud 1, nombre correcto)
     expect(loaded).toHaveLength(1);
-    expect(loaded[0].skill.name).toBe("rust-development");
+    expect(loaded[0]!.skill.name).toBe("rust-development");
 
     // El PromptInjectorPort recibió una única skill
     expect(injected).toHaveLength(1);
 
     // La skill inyectada tiene el contenido esperado (SKILL.md real)
-    expect(injected[0].content.content).toBe(expectedContent.content);
+    expect(injected[0]!.content.content).toBe(expectedContent.content);
 
     // No se informó que la carga ha fallado (no hay readError)
-    expect(loaded[0].content.readError).toBeUndefined();
-    expect(injected[0].content.readError).toBeUndefined();
+    expect(loaded[0]!.content.readError).toBeUndefined();
+    expect(injected[0]!.content.readError).toBeUndefined();
   });
 });

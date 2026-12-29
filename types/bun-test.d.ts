@@ -42,6 +42,9 @@ declare module "bun:test" {
   }
 
   function expect(actual: unknown): Assertion;
+  namespace expect {
+    function any(expected: unknown): any;
+  }
   function describe(name: string, fn: () => void): void;
   function describe(name: string, fn: () => Promise<void>): void;
   function it(name: string, fn: () => void): void;

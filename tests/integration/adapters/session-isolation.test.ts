@@ -11,6 +11,8 @@ import type {
   ExtensionAPI,
   ExtensionContext,
   BeforeAgentStartEvent,
+  SessionStartEvent,
+  SessionShutdownEvent,
   PiSkill,
   EventBus,
 } from "@earendil-works/pi-coding-agent";
@@ -80,18 +82,31 @@ class FakeExtensionAPI implements ExtensionAPI {
   readonly events: EventBus = {};
 
   on(
+    event: "session_start",
+    handler: (event: SessionStartEvent, ctx: ExtensionContext) => void,
+  ): () => void;
+  on(
     event: "before_agent_start",
     handler: (event: BeforeAgentStartEvent, ctx: ExtensionContext) => void,
   ): () => void;
   on(
+    event: "session_shutdown",
+    handler: (event: SessionShutdownEvent, ctx: ExtensionContext) => void,
+  ): () => void;
+  on(
     event: string,
-    handler: (event: unknown, ctx: ExtensionContext) => void,
+    handler:
+      | ((event: SessionStartEvent, ctx: ExtensionContext) => void)
+      | ((event: BeforeAgentStartEvent, ctx: ExtensionContext) => void)
+      | ((event: SessionShutdownEvent, ctx: ExtensionContext) => void),
   ): () => void {
     if (event === "before_agent_start") {
-      this.beforeAgentStartHandlers.push(handler as (
-        event: BeforeAgentStartEvent,
-        ctx: ExtensionContext,
-      ) => void | Promise<void>);
+      this.beforeAgentStartHandlers.push(
+        handler as (
+          event: BeforeAgentStartEvent,
+          ctx: ExtensionContext,
+        ) => void | Promise<void>,
+      );
     }
     return () => {};
   }

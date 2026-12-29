@@ -35,7 +35,12 @@ describe("PiSystemPromptAdapter", () => {
     const adapter = new PiSystemPromptAdapter(logger);
     const sections: Record<string, string> = { other: "keep me" };
     await adapter.inject(sections, [
-      { skill, content, reason: "matched prompt terms" },
+      {
+        skill,
+        content,
+        reason: "matched prompt terms",
+        effectivePolicy: "optional",
+      },
     ]);
 
     expect(sections.skill_autoloader).toBeDefined();
@@ -55,7 +60,9 @@ describe("PiSystemPromptAdapter", () => {
   it("clears only its own section", async () => {
     const adapter = new PiSystemPromptAdapter(logger);
     const sections: Record<string, string> = { other: "keep me" };
-    await adapter.inject(sections, [{ skill, content, reason: "r" }]);
+    await adapter.inject(sections, [
+      { skill, content, reason: "r", effectivePolicy: "optional" },
+    ]);
     await adapter.clear(sections);
 
     expect(sections.skill_autoloader).toBeUndefined();
@@ -65,7 +72,9 @@ describe("PiSystemPromptAdapter", () => {
   it("removes only its own section when no skills are selected", async () => {
     const adapter = new PiSystemPromptAdapter(logger);
     const sections: Record<string, string> = { other: "keep me" };
-    await adapter.inject(sections, [{ skill, content, reason: "r" }]);
+    await adapter.inject(sections, [
+      { skill, content, reason: "r", effectivePolicy: "optional" },
+    ]);
     await adapter.inject(sections, []);
 
     expect(sections.skill_autoloader).toBeUndefined();
@@ -76,7 +85,9 @@ describe("PiSystemPromptAdapter", () => {
     const adapter = new PiSystemPromptAdapter(logger);
     const sections: Record<string, string> = {};
     // Should not throw — sections are passed per-invocation
-    await adapter.inject(sections, [{ skill, content, reason: "r" }]);
+    await adapter.inject(sections, [
+      { skill, content, reason: "r", effectivePolicy: "optional" },
+    ]);
 
     expect(sections.skill_autoloader).toBeDefined();
   });
@@ -90,7 +101,7 @@ describe("PiSystemPromptAdapter", () => {
         skill,
         content,
         reason: "matched prompt terms",
-        effectivePolicy: "always",
+        effectivePolicy: "always" as const,
       },
       {
         skill: {
@@ -100,53 +111,54 @@ describe("PiSystemPromptAdapter", () => {
         },
         content: { ...content, identity: "skill-optional:user:pi" },
         reason: "matched extensions",
-        effectivePolicy: "optional",
+        effectivePolicy: "optional" as const,
       },
       {
         skill: {
           ...skill,
-          name: "skill-never",
-          identity: { ...skill.identity, name: "skill-never" },
+          name: "skill-disabled",
+          identity: { ...skill.identity, name: "skill-disabled" },
         },
-        content: { ...content, identity: "skill-never:user:pi" },
+        content: { ...content, identity: "skill-disabled:user:pi" },
         reason: "matched path globs",
-        effectivePolicy: "never",
+        effectivePolicy: "disabled" as const,
       },
     ];
 
     await adapter.inject(sections, skillsWithPolicies);
 
     const prompt = sections.skill_autoloader;
-    expect(prompt).toContain("- policy: always");
-    expect(prompt).toContain("- policy: optional");
-    expect(prompt).toContain("- policy: never");
+    expect(prompt).toBeDefined();
+    expect(prompt!).toContain("- policy: always");
+    expect(prompt!).toContain("- policy: optional");
+    expect(prompt!).toContain("- policy: disabled");
 
     // Each skill's effectivePolicy should appear in its section
-    const rustSection = prompt
-      .split("# Skill: rust-development\n")[1]
+    const rustSection = prompt!
+      .split("# Skill: rust-development\n")[1]!
       .split("\n## Instructions")[0];
-    const optionalSection = prompt
-      .split("# Skill: skill-optional\n")[1]
+    const optionalSection = prompt!
+      .split("# Skill: skill-optional\n")[1]!
       .split("\n## Instructions")[0];
-    const neverSection = prompt
-      .split("# Skill: skill-never\n")[1]
+    const disabledSection = prompt!
+      .split("# Skill: skill-disabled\n")[1]!
       .split("\n## Instructions")[0];
 
     expect(rustSection).toContain("- policy: always");
     expect(optionalSection).toContain("- policy: optional");
-    expect(neverSection).toContain("- policy: never");
+    expect(disabledSection).toContain("- policy: disabled");
   });
 
   it("P2.1: effectivePolicy overrides skill.policy in the prompt", async () => {
     const adapter = new PiSystemPromptAdapter(logger);
     const sections: Record<string, string> = {};
 
-    // skill.policy is "always" but effectivePolicy is "never"
+    // skill.policy is "always" but effectivePolicy is "disabled"
     await adapter.inject(sections, [
-      { skill, content, reason: "test", effectivePolicy: "never" },
+      { skill, content, reason: "test", effectivePolicy: "disabled" },
     ]);
 
-    expect(sections.skill_autoloader).toContain("- policy: never");
+    expect(sections.skill_autoloader).toContain("- policy: disabled");
     expect(sections.skill_autoloader).not.toContain("- policy: always");
   });
 });
